@@ -447,7 +447,10 @@ def build_feeds(cfg: dict) -> list:
     fb = feeds_cfg.get("facebook", {})
     if fb.get("enabled") and fb.get("access_token") and fb.get("pages"):
         out.append(FacebookPagesFeed(fb["access_token"], fb["pages"]))
-    for cp in feeds_cfg.get("calls_pages") or []:
+    calls = feeds_cfg.get("calls_pages")
+    if calls is None:                         # older config files: use the default calls page
+        calls = [{"name": "Eastern Shore Undercover", "url": "https://www.easternshoreundercover.com/news-feed.htm"}]
+    for cp in calls:
         out.append(CallsPageFeed(cp["name"], cp["url"], cp.get("max_age_minutes", 90)))
     run_logs = feeds_cfg.get("run_logs")
     for rl in (DEFAULT_RUN_LOGS if run_logs is None else run_logs):

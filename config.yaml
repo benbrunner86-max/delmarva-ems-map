@@ -74,7 +74,8 @@ feeds:
     url: "https://chartexp1.sha.maryland.gov/CHARTExportClientService/getEventMapDataJSON.do"
 
   # Public "calls for service" pages: structured Fire/EMS/crash calls (type, time, street, town, county).
-  calls_pages: []
+  calls_pages:
+    - {name: "Eastern Shore Undercover", url: "https://www.easternshoreundercover.com/news-feed.htm"}
 
   # Fire companies' public "Live Run Log" pages (nature, time, address, map pin of each call).
   run_logs:
