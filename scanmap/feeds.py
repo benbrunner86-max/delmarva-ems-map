@@ -76,10 +76,10 @@ class _Poller:
             try:
                 for r in await self.fetch():
                     # CHART only returns changes (opened, lanes changed, closed); social posts dedupe here
-                    if r.source not in ("CHART", "Calls") and r.key in self.seen:
+                    if r.source not in ("CHART", "Calls", "TomTom") and r.key in self.seen:
                         continue
                     self.seen.add(r.key)
-                    if first and r.source not in ("CHART", "Calls"):
+                    if first and r.source not in ("CHART", "Calls", "TomTom"):
                         continue   # don't replay old social posts at startup
                     await queue.put(r)
             except Exception as e:
@@ -166,7 +166,8 @@ class FacebookPagesFeed(_Poller):
                         continue
                     out.append(Report("Facebook", p.get("name", "Facebook Page"), post["message"],
                                       url=post.get("permalink_url", ""), county=p.get("county", ""),
-                                      posted_at=_ts(post.get("created_time")), key=f"fb:{post['id']}"))
+                                      posted_at=_ts(post.get("created_time")), key=f"fb:{post['id']}",
+                                      fields={"alerts": bool(p.get("alerts"))}))
                 await asyncio.sleep(1)
         return out
 
@@ -215,8 +216,60 @@ class XAccountsFeed(_Poller):
                 for p in posts:
                     out.append(Report("X", a.get("name") or user, p.get("text", ""),
                                       url=f"https://x.com/{user}/status/{p['id']}", county=a.get("county", ""),
-                                      posted_at=_ts(p.get("created_at")), key=f"x:{p['id']}"))
+                                      posted_at=_ts(p.get("created_at")), key=f"x:{p['id']}",
+                                      fields={"alerts": bool(a.get("alerts"))}))
                 await asyncio.sleep(1)
+        return out
+
+
+# ------------------------------------------------------------- TomTom crashes
+class TomTomCrashFeed(_Poller):
+    """Crashes reported by TomTom's live traffic service (drivers' phones and car navigation).
+    TomTom's free plan allows about 2,500 of these requests a month, so the two halves of the
+    region are checked in turn (each every ~40 minutes by default)."""
+    API = "https://api.tomtom.com/traffic/services/5/incidentDetails"
+    BOXES = ["-76.45,38.55,-75.70,39.40", "-76.20,37.90,-75.35,38.60"]     # north half, south half
+
+    def __init__(self, key: str, every_minutes: int = 20):
+        super().__init__()
+        self.key, self.every = key, every_minutes * 60
+        self.turn = 0
+        self.open: dict[int, dict[str, Report]] = {0: {}, 1: {}}
+
+    async def fetch(self) -> list[Report]:
+        box = self.turn
+        self.turn = 1 - self.turn
+        fields = ("{incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,"
+                  "events{description},startTime,from,to,length,delay,roadNumbers}}}")
+        async with httpx.AsyncClient(timeout=20) as c:
+            r = await c.get(self.API, params={"key": self.key, "bbox": self.BOXES[box], "fields": fields,
+                                              "language": "en-US", "categoryFilter": "1",
+                                              "timeValidityFilter": "present"})
+            r.raise_for_status()
+        now_open, out = {}, []
+        for inc in r.json().get("incidents") or []:
+            p = inc.get("properties") or {}
+            coords = (inc.get("geometry") or {}).get("coordinates") or []
+            pt = coords if coords and isinstance(coords[0], (int, float)) else (coords[0] if coords else None)
+            if not pt:
+                continue
+            lon, lat = float(pt[0]), float(pt[1])
+            key = f"tomtom:{p.get('id')}"
+            desc = "; ".join(e.get("description", "") for e in p.get("events") or [] if e.get("description"))
+            roads = ", ".join(p.get("roadNumbers") or [])
+            rep = Report("TomTom", "Traffic report", desc or "Accident", county="", lat=lat, lon=lon,
+                         posted_at=_ts(p.get("startTime")), key=key,
+                         fields={"from": p.get("from") or "", "to": p.get("to") or "", "roads": roads,
+                                 "delay": p.get("delay") or 0, "length": p.get("length") or 0,
+                                 "desc": desc or "Accident"})
+            now_open[key] = rep
+            if key not in self.open[box]:
+                out.append(rep)
+        for key, rep in self.open[box].items():
+            if key not in now_open:
+                rep.closed = True
+                out.append(rep)
+        self.open[box] = now_open
         return out
 
 
@@ -541,9 +594,15 @@ def build_feeds(cfg: dict) -> list:
     xc = feeds_cfg.get("x") or {}
     x_token = os.environ.get("X_BEARER_TOKEN") or xc.get("bearer_token", "")
     x_accounts = xc.get("accounts") or [{"username": "shorenewsbeacon", "name": "Shore News Beacon"},
-                                        {"username": "ShoreUndercover", "name": "Eastern Shore Undercover"}]
+                                        {"username": "ShoreUndercover", "name": "Eastern Shore Undercover"},
+                                        {"username": "mcmup_msp", "name": "MD Center for Missing Persons",
+                                         "alerts": True}]
     if x_token and xc.get("enabled", True):
         out.append(XAccountsFeed(x_token, x_accounts))
+    tt = feeds_cfg.get("tomtom_crashes") or {}
+    tt_key = os.environ.get("TOMTOM_API_KEY") or (cfg.get("conditions") or {}).get("tomtom_api_key", "")
+    if tt_key and tt.get("enabled", True):
+        out.append(TomTomCrashFeed(tt_key, tt.get("every_minutes", 20)))
     nd = feeds_cfg.get("nextdoor", {})
     if nd.get("enabled") and nd.get("access_token"):
         out.append(NextdoorFeed(nd["access_token"], nd.get("base_url", ""), nd.get("areas", []),

@@ -46,6 +46,7 @@ async def main(demo: bool):
         cfg["source"] = os.environ["SOURCE"]
     server = LiveServer(map_cfg)
     board = IncidentBoard(map_cfg, server.publish)
+    server.board = board
     extractor = Extractor(cfg.get("ai", {}))
     geocoder = Geocoder()
     transcriber = None
@@ -61,7 +62,10 @@ async def main(demo: bool):
     sources = build_sources(cfg, demo)
     tasks = [asyncio.create_task(s.run(queue)) for s in sources]
     tasks.append(asyncio.create_task(board.sweeper()))
-    tasks.append(asyncio.create_task(Conditions(cfg.get("conditions", {}), server.publish_conditions).run()))
+    conditions = Conditions(cfg.get("conditions", {}), server.publish_conditions, extractor)
+    if not demo:
+        conditions.on_slowdown = lambda ev, cleared: handle_slowdown(ev, cleared, board)
+    tasks.append(asyncio.create_task(conditions.run()))
     if not demo:
         tasks += [asyncio.create_task(f.run(queue)) for f in build_feeds(cfg)]
 
@@ -69,6 +73,11 @@ async def main(demo: bool):
         tx = await queue.get()
         if isinstance(tx, Report):
             try:
+                if (tx.fields or {}).get("alerts"):        # MCMUP: AMBER / Silver / Purple alert posts
+                    await conditions.state_alerts.ingest(tx.text, tx.posted_at)
+                    if conditions.refresh_alerts():
+                        await server.publish_conditions(conditions.state)
+                    continue
                 await handle_report(tx, board, extractor, geocoder)
             except Exception:
                 log.exception("Failed handling a %s report", tx.source)
@@ -235,7 +244,83 @@ async def handle_chart(rep: Report, board: IncidentBoard):
     log.info("  -> CHART %s on %s in %s", nature, inc.cross_streets, rep.county)
 
 
+def _miles(a_lat, a_lon, b_lat, b_lon) -> float:
+    import math
+    return math.hypot((a_lat - b_lat) * 69.0, (a_lon - b_lon) * 54.0)
+
+
+def _nearest_town(lat: float, lon: float):
+    """(county, town) of the closest town in the covered counties, or (None, None) if far from all."""
+    from scanmap.places import TOWNS
+    best = min(((_miles(lat, lon, la, lo), c, t) for c, ts in TOWNS.items() for t, (la, lo) in ts.items()),
+               default=(999, None, None))
+    return (best[1], best[2]) if best[0] < 8 else (None, None)
+
+
+def _crash_near(board: IncidentBoard, lat: float, lon: float, miles: float = 1.5):
+    return next((i for i in board.items.values() if i.phase in ("active", "traffic") and i.category == "crash"
+                 and _miles(lat, lon, i.lat, i.lon) <= miles), None)
+
+
+async def handle_tomtom(rep: Report, board: IncidentBoard):
+    existing = next((i for i in board.items.values() if i.chart_key == rep.key), None)
+    if rep.closed:
+        if existing:
+            await board.chart_closed(rep.key)
+        return
+    county, town = _nearest_town(rep.lat, rep.lon)
+    if not county or existing:
+        return
+    f = rep.fields or {}
+    where = " ".join(x for x in (f.get("roads"), f.get("from") and f"near {f['from']}") if x)
+    near = _crash_near(board, rep.lat, rep.lon)
+    if near:                                      # already on the map from CHART or a call
+        return await board.attach(near.id, rep, f"Traffic report: {f.get('desc')}" + (f" on {where}" if where else ""))
+    delay = int(f.get("delay") or 0)
+    details = f.get("desc", "Accident") + (f" · traffic delayed about {round(delay / 60)} min" if delay >= 60 else "")
+    inc = Incident(county=county, town=town, nature="Crash (traffic report)", category="crash",
+                   details=details, street=f.get("roads", ""), lat=rep.lat, lon=rep.lon, precision="street",
+                   first_called=rep.posted_at, traffic_impact=True, traffic_note=f.get("desc", ""),
+                   source="TomTom", chart_key=rep.key, last_heard=time.time())
+    inc.cross_streets = where
+    await board.add(inc, rep.text)
+    log.info("  -> TomTom crash near %s, %s", town, county)
+
+
+async def handle_slowdown(ev: dict, cleared: bool, board: IncidentBoard):
+    existing = next((i for i in board.items.values() if i.chart_key == ev["key"]), None)
+    if cleared:
+        if existing:
+            await board.chart_closed(ev["key"])
+        return
+    county, town = _nearest_town(ev["lat"], ev["lon"])
+    if not county or existing:
+        return
+    road = re.sub(r"\s+", " ", ev.get("desc") or "").strip().title().replace("Us ", "US ").replace("Md ", "MD ")
+    for a, b in ((" Nb ", " northbound "), (" Sb ", " southbound "), (" Eb ", " eastbound "), (" Wb ", " westbound "),
+                 (" At ", " at "), (" Of ", " of "), (" N of ", " north of "), (" S of ", " south of "),
+                 (" E of ", " east of "), (" W of ", " west of ")):
+        road = road.replace(a, b)
+    road = re.sub(r" at (north|south|east|west) of ", r" \1 of ", road)
+    near = _crash_near(board, ev["lat"], ev["lon"], 3)
+    note = f"Traffic suddenly slowed to {ev['mph']} mph (normally {round(ev['normal'])})"
+    if near:
+        class _R:
+            source, author, official, url, posted_at, text, key, closed = "Speeds", "Road sensors", True, "", time.time(), note, "", False
+        return await board.attach(near.id, _R(), note)
+    inc = Incident(county=county, town=town, nature="Sudden slowdown: possible crash", category="crash",
+                   details=note + ". Not confirmed: shown until speeds recover or a report comes in.",
+                   street=road, lat=ev["lat"], lon=ev["lon"], precision="street", first_called=time.time(),
+                   traffic_impact=True, traffic_note=note, source="Speeds", chart_key=ev["key"],
+                   last_heard=time.time())
+    inc.cross_streets = road
+    await board.add(inc, note)
+    log.info("  -> Slowdown near %s, %s (%s mph)", town, county, ev["mph"])
+
+
 async def handle_report(rep: Report, board: IncidentBoard, extractor: Extractor, geocoder: Geocoder):
+    if rep.source == "TomTom":
+        return await handle_tomtom(rep, board)
     if rep.source == "Calls":
         return await handle_call(rep, board, geocoder)
     if rep.source == "CHART":

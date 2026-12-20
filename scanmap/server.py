@@ -31,6 +31,10 @@ class LiveServer:
         for q in list(self.clients):
             q.put_nowait(msg)
 
+    async def history(self, request):
+        rows = self.board.last_24h() if getattr(self, "board", None) else []
+        return web.json_response(rows)
+
     async def events(self, request):
         resp = web.StreamResponse(headers={"Content-Type": "text/event-stream",
                                            "Cache-Control": "no-cache", "Connection": "keep-alive"})
@@ -66,6 +70,7 @@ class LiveServer:
         app.router.add_get("/", self.index)
         app.router.add_get("/events", self.events)
         app.router.add_get("/settings", self.settings)
+        app.router.add_get("/history", self.history)
         app.router.add_get("/counties.js", lambda r: web.FileResponse(WEB_DIR / "counties.js"))
         app.router.add_get("/roads.js", lambda r: web.FileResponse(WEB_DIR / "roads.js"))
         app.router.add_get("/labels.js", lambda r: web.FileResponse(WEB_DIR / "labels.js"))

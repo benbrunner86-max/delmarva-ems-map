@@ -37,10 +37,16 @@ CRAWL_TOWNS = {
 
 
 PUBLIC_EVENTS = {"Child Abduction Emergency": "amber", "Blue Alert": "blue"}
+# Other civil emergency messages sent over the Emergency Alert System; shown when they cover our counties
+CIVIL_EVENTS = {"Law Enforcement Warning": "police", "Civil Danger Warning": "civil",
+                "Civil Emergency Message": "civil", "Shelter In Place Warning": "civil",
+                "Evacuation Immediate": "civil", "Local Area Emergency": "civil",
+                "911 Telephone Outage Emergency": "civil", "Hazardous Materials Warning": "civil",
+                "Radiological Hazard Warning": "civil", "Nuclear Power Plant Warning": "civil"}
 
 
-def _clean(t: str) -> str:
-    return " ".join((t or "").split())[:600]
+def _clean(t: str, limit: int = 600) -> str:
+    return " ".join((t or "").split())[:limit]
 
 
 def speed_level(mph) -> str:
@@ -50,19 +56,34 @@ def speed_level(mph) -> str:
 
 
 class Conditions:
-    def __init__(self, cfg: dict, publish):
+    def __init__(self, cfg: dict, publish, extractor=None):
+        from .statealerts import StateAlerts
+        self.state_alerts = StateAlerts(extractor)
+        self._news_public: list[dict] = []
         self.cfg = cfg or {}
         self.publish = publish          # async callback(dict)
         self.state = {"speeds": [], "temps": [], "alerts": [], "public_alerts": [],
                       "ice": {"spots": [], "counties": []}, "updated": None}
         self._nws_public: list[dict] = []
         self._sign_public: list[dict] = []
+        self.on_slowdown = None          # async callback(event: dict, cleared: bool)
+        self._speed_hist: dict[str, list[float]] = {}
+        self._slow: dict[str, dict] = {}
         self.zone_cache: dict[str, dict] = {}
 
     async def run(self):
         await asyncio.gather(self._loop(self.speeds, 60), self._loop(self.temps, 600),
                              self._loop(self.alerts, 60), self._loop(self.signs, 60),
-                             self._loop(self.ice, 120))
+                             self._loop(self.ice, 120), self._loop(self.news_alerts, 300))
+
+    async def news_alerts(self) -> bool:
+        await self.state_alerts.poll()
+        return self.refresh_alerts()
+
+    def refresh_alerts(self) -> bool:
+        self._news_public = self.state_alerts.active()
+        self._merge_public()
+        return True
 
     async def _loop(self, fn, every):
         while True:
@@ -108,7 +129,35 @@ class Conditions:
             out.append({"lat": float(lat), "lon": float(lon), "mph": round(mph),
                         "level": speed_level(mph), "desc": str(low.get("description") or low.get("name") or "")})
         self.state["speeds"] = out
+        await self._check_slowdowns(out)
         return True
+
+    async def _check_slowdowns(self, readings: list[dict]):
+        """A sensor that read 50+ mph for the last 10 minutes and suddenly reads under 25 mph on two
+        readings in a row usually means a crash or a lane blocked just ahead. Cleared at 45+ mph."""
+        if not self.on_slowdown:
+            return
+        for r in readings:
+            key = f"{r['lat']:.4f},{r['lon']:.4f}"
+            hist = self._speed_hist.setdefault(key, [])
+            hist.append(r["mph"])
+            del hist[:-14]
+            before = sorted(hist[:-2])
+            if key not in self._slow:
+                if len(before) >= 8 and before[len(before) // 2] >= 50 and max(hist[-2:]) < 25:
+                    ev = {"key": f"slow:{key}", "lat": r["lat"], "lon": r["lon"], "mph": r["mph"],
+                          "normal": before[len(before) // 2], "desc": r.get("desc", "")}
+                    self._slow[key] = ev
+                    try:
+                        await self.on_slowdown(ev, False)
+                    except Exception as e:
+                        log.warning("slowdown report failed: %s", e)
+            elif min(hist[-2:]) >= 45:
+                ev = self._slow.pop(key)
+                try:
+                    await self.on_slowdown(ev, True)
+                except Exception as e:
+                    log.warning("slowdown clear failed: %s", e)
 
     # --------------------------------------------------------------- temps
     async def temps(self) -> bool:
@@ -137,10 +186,20 @@ class Conditions:
                 p = f.get("properties", {})
                 event = p.get("event", "")
                 pa = PUBLIC_EVENTS.get(event)
-                if pa:                                       # statewide: AMBER / Blue Alerts
+                if pa:                                       # statewide: AMBER / Blue Alerts, full text
                     public.append({"kind": pa, "title": f"{pa.upper()} ALERT",
-                                   "text": _clean(p.get("description") or p.get("headline") or ""),
+                                   "text": _clean(" ".join(x for x in (p.get("description") or p.get("headline"),
+                                                                        p.get("instruction")) if x), 1500),
                                    "ends": p.get("ends") or p.get("expires")})
+                    continue
+                ce = CIVIL_EVENTS.get(event)
+                if ce:                                       # only when it covers our counties
+                    fips = set((p.get("geocode") or {}).get("SAME") or [])
+                    if any(x in COUNTY_FIPS for x in fips):
+                        public.append({"kind": ce, "title": event.upper(),
+                                       "text": _clean(" ".join(x for x in (p.get("description") or p.get("headline"),
+                                                                            p.get("instruction")) if x), 1500),
+                                       "ends": p.get("ends") or p.get("expires")})
                     continue
                 kind = "warning" if "Warning" in event else "watch" if "Watch" in event else None
                 if not kind:
@@ -189,12 +248,24 @@ class Conditions:
         return True
 
     def _merge_public(self):
+        """Official EAS text first, then alerts read from MCMUP posts and news, then highway signs.
+        The same alert seen in several places is shown once."""
         seen, out = set(), []
-        for a in self._nws_public + self._sign_public:
+        nws_text = " ".join(a["text"].upper() for a in self._nws_public)
+        news = [a for a in self._news_public if not (a.get("name") and a["name"].upper() in nws_text)]
+        import re as _re
+        plates = {_re.sub(r"^(MD|DE|VA|PA)(?=[A-Z0-9]{4})", "", _re.sub(r"[^A-Z0-9]", "", a["plate"].upper()))
+                  for a in news if a.get("plate")}
+        names = {w for a in news for w in (a.get("name") or "").upper().split() if len(w) > 3}
+        for a in self._nws_public + news + self._sign_public:
+            if a in self._sign_public:
+                flat = _re.sub(r"[^A-Z0-9]", "", a["text"].upper())
+                if any(p and p in flat for p in plates) or any(n in a["text"].upper() for n in names):
+                    continue                            # the sign repeats an alert we already show in full
             k = (a["kind"], a["text"][:60].upper())
             if k not in seen:
                 seen.add(k)
-                out.append(a)
+                out.append({k2: v for k2, v in a.items() if k2 not in ("plate", "name")})
         self.state["public_alerts"] = out
 
 

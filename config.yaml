@@ -98,6 +98,7 @@ feeds:
     pages:
       # Find a Page's ID under its About -> Page transparency, or in Meta's Graph API Explorer.
       # Pages Ben wants once Meta approves the app (fill in each Page's numeric ID):
+      # - {id: "MD.MCMUP", name: "MD Center for Missing Persons", alerts: true}
       # - {id: "", name: "Eastern Shore Undercover", county: ""}
       # - {id: "", name: "Shore News Beacon", county: ""}
       # - {id: "", name: "Rescue Fire Company", county: "Talbot"}
@@ -112,6 +113,8 @@ feeds:
     accounts:
       - {username: shorenewsbeacon, name: "Shore News Beacon"}
       - {username: ShoreUndercover, name: "Eastern Shore Undercover"}
+      # Maryland State Police missing-persons center: AMBER / Silver / Purple alerts in full
+      - {username: mcmup_msp, name: "MD Center for Missing Persons", alerts: true}
 
   # Nextdoor — apply at developer.nextdoor.com for the Public Agency Feed API
   # (and the Search API if you want public resident posts too).

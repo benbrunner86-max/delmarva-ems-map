@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 import re
 import itertools
 import time
@@ -11,6 +13,8 @@ from zoneinfo import ZoneInfo
 
 EASTERN = ZoneInfo("America/New_York")
 _ids = itertools.count(1)
+_run = format(int(time.time()) % 1000000, "x")      # keeps ids unique across restarts
+log = logging.getLogger(__name__)
 
 
 def street_name(street: str) -> str:
@@ -35,7 +39,7 @@ class Incident:
     lon: float
     precision: str
     first_called: float
-    id: str = field(default_factory=lambda: f"inc{next(_ids)}")
+    id: str = field(default_factory=lambda: f"inc{_run}-{next(_ids)}")
     last_heard: float = field(default_factory=time.time)
     phase: str = "active"            # active | under_control | traffic
     business: str = ""               # name of the business/office, when the address is one
@@ -76,7 +80,60 @@ class IncidentBoard:
     def __init__(self, map_cfg: dict, on_change):
         self.cfg = map_cfg
         self.items: dict[str, Incident] = {}
-        self.on_change = on_change   # async callback(snapshot, focus_id)
+        self._notify = on_change     # async callback(snapshot, focus_id)
+        # every incident of the last 24 hours, cleared ones included (kept across restarts)
+        import os
+        from pathlib import Path
+        self.history_file = Path(os.environ.get("HISTORY_FILE") or Path.home() / "history.json")
+        self.history: dict[str, dict] = {}
+        try:
+            self.history = json.loads(self.history_file.read_text())
+            saved = self.history_file.stat().st_mtime
+            for rec in self.history.values():       # calls still open when the bot last stopped
+                if not rec.get("cleared_at"):
+                    rec["cleared_at"], rec["status"] = saved, "Ended"
+        except Exception:
+            pass
+
+    async def on_change(self, snapshot, focus=None):
+        now = time.time()
+        for inc in self.items.values():
+            rec = self.history.get(inc.id, {})
+            self.history[inc.id] = {**inc.public(), "cleared_at": None, "reports": inc.reports[-6:],
+                                    "status": "Under control" if inc.phase == "under_control" else
+                                    "Traffic impact" if inc.phase == "traffic" else "Active",
+                                    "first_seen": rec.get("first_seen", now)}
+        cutoff = now - 24 * 3600
+        self.history = {k: v for k, v in self.history.items()
+                        if (v.get("cleared_at") or now) >= cutoff or v.get("first_called", now) >= cutoff}
+        self._save()
+        await self._notify(snapshot, focus=focus)
+
+    def _cleared(self, inc_id: str):
+        rec = self.history.get(inc_id)
+        if rec and not rec.get("cleared_at"):
+            rec["cleared_at"] = time.time()
+            rec["status"] = "Cleared"
+
+    def _save(self):
+        try:
+            tmp = self.history_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.history))
+            tmp.replace(self.history_file)
+        except Exception as e:
+            log.warning("Could not save incident history: %s", e)
+
+    def last_24h(self) -> list[dict]:
+        cutoff = time.time() - 24 * 3600
+        out = []
+        for v in self.history.values():
+            if v.get("first_called", 0) < cutoff and (v.get("cleared_at") or time.time()) < cutoff:
+                continue
+            row = dict(v)
+            if v.get("cleared_at"):
+                row["cleared_local"] = local_time(v["cleared_at"])
+            out.append(row)
+        return sorted(out, key=lambda d: -d.get("first_called", 0))
 
     def on_map(self) -> list[dict]:
         return [i.public() for i in self.items.values() if i.phase in ("active", "traffic")]
@@ -117,7 +174,7 @@ class IncidentBoard:
         inc = self.by_chart(key)
         if not inc:
             return
-        if inc.source == "CHART" or inc.phase == "traffic":
+        if inc.source in ("CHART", "TomTom", "Speeds") or inc.phase == "traffic":
             inc.phase = "under_control"
             inc.traffic_note = "Road reopened"
             inc.clear_at = min(inc.clear_at or 1e18, time.time() + self.cfg.get("clear_after_under_control", 30))
@@ -170,8 +227,11 @@ class IncidentBoard:
         while True:
             now, changed = time.time(), False
             for inc in list(self.items.values()):
-                if (inc.clear_at and now >= inc.clear_at) or (inc.phase == "active" and now - inc.last_heard > stale):
+                # road-feed pins (CHART, TomTom, speed sensors) clear when their feed says so (12 h at most)
+                limit = 12 * 3600 if inc.source in ("CHART", "TomTom", "Speeds") else stale
+                if (inc.clear_at and now >= inc.clear_at) or (inc.phase == "active" and now - inc.last_heard > limit):
                     del self.items[inc.id]
+                    self._cleared(inc.id)
                     changed = True
             if changed:
                 await self.on_change(self.snapshot(), focus=None)
