@@ -145,7 +145,7 @@ class StateAlerts:
         fresh = [x for x in sorted(items) if time.time() - x[0] <= KEEP_HOURS * 3600]
         for ts, link, text in fresh[-30:]:                   # oldest first, so "found" wins; 30 per check
             self.seen.add(link)
-            await self.ingest(text, ts)
+            await self.ingest(text, ts, private=True)
             await asyncio.sleep(2)                           # stay well inside the AI service's rate limit
         for ts, link, text in items:
             if time.time() - ts > KEEP_HOURS * 3600:
@@ -154,7 +154,7 @@ class StateAlerts:
     def ready(self) -> bool:
         return self.extractor is not None and bool(getattr(self.extractor, "client", None))
 
-    async def ingest(self, text: str, ts: float | None = None):
+    async def ingest(self, text: str, ts: float | None = None, private: bool = False):
         """Read one post or article (MCMUP/MSP posts carry the full alert text)."""
         if not self.ready():
             return
@@ -177,6 +177,8 @@ class StateAlerts:
         old = self.alerts.get(match, {})
         merged = {**old, **{k: v for k, v in a.items() if v}}         # later reports fill in details
         merged["last_report"] = max(ts, old.get("last_report", 0))
+        # an alert known only from Google News headlines (personal-use feed) stays off the public stream
+        merged["private"] = old.get("private", True) and private
         merged.setdefault("first_report", ts)
         self.alerts[match] = merged
         log.info("Alert: %s", match)
@@ -187,7 +189,7 @@ class StateAlerts:
             self.alerts.pop(k)
         shore = [a for a in self.alerts.values()
                  if on_shore(" ".join(str(a.get(k) or "") for k in ("last_seen", "direction", "agency")), a.get("county", ""))]
-        return [{"kind": a["kind"], "title": f"{a['kind'].upper()} ALERT", "text": compose(a),
+        return [{"kind": a["kind"], "title": f"{a['kind'].upper()} ALERT", "text": compose(a), "private": a.get("private", False),
                  "name": a.get("name", ""), "plate": a.get("plate", ""), "ends": None,
-                 "details": {k: v for k, v in a.items() if k not in ("is_alert", "status")}}
+                 "details": {k: v for k, v in a.items() if k not in ("is_alert", "status", "private")}}
                 for a in sorted(shore, key=lambda a: -a["last_report"])]

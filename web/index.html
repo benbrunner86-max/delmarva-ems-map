@@ -633,6 +633,7 @@ setInterval(() => {
   p.style.width = nextSwitchAt && secs ? (100 * (1 - (nextSwitchAt - Date.now()) / (secs * 1000))) + '%' : '0';
 }, 1000);
 
+const STREAM_VIEW = location.pathname.includes('/public/');
 // ---------- background music: shuffled, looping piano playlist (credits shown while playing) ----------
 const music = {list:[], order:[], n:0, audio:new Audio(), on:false};
 music.audio.volume = 0.3;
@@ -673,8 +674,8 @@ async function musicInit() {
   const b = document.getElementById('musicBtn');
   b.hidden = false;
   b.onclick = () => musicSet(!music.on);
-  let want = false;
-  try { want = localStorage.getItem('music') === '1'; } catch (e) {}
+  let want = STREAM_VIEW;                               // the 24/7 stream always plays music
+  try { want = want || localStorage.getItem('music') === '1'; } catch (e) {}
   if (want) {                                         // browsers allow sound only after a click on the page
     musicSet(true);
     if (music.audio.paused) document.addEventListener('click', () => music.on && music.audio.paused && music.audio.play().catch(() => {}), {once:true});

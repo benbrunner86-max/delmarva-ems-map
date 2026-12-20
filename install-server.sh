@@ -123,6 +123,11 @@ EOF
 fi
 # shellcheck disable=SC1090
 source "$ENV_FILE"
+# token for the public view that the 24/7 YouTube stream shows (https://<map>/public/<token>/)
+if [[ -z "${STREAM_TOKEN:-}" ]]; then
+  STREAM_TOKEN=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)
+  echo "STREAM_TOKEN=$STREAM_TOKEN" >> "$ENV_FILE"
+fi
 # key that scanner recorders use to push calls to this server
 if [[ -z "${UPLOAD_KEY:-}" ]]; then
   UPLOAD_KEY=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)
@@ -177,7 +182,7 @@ if [[ -n "${MAP_HASH_PENDING:-}" ]]; then
   cat > /etc/caddy/Caddyfile <<EOF
 # Delmarva EMS map: HTTPS + login in front of the bot (which only listens on this server)
 $SITE {
-	@protected not path /api/call-upload /api/trunk-recorder-call-upload /openmhz/*
+	@protected not path /api/call-upload /api/trunk-recorder-call-upload /openmhz/* /public/*
 	basicauth @protected {
 		$MAP_USER $MAP_HASH
 	}
@@ -189,9 +194,13 @@ else
   # keep the existing password hash, update the address if it changed
   sed -i "0,/^[^#[:space:]].* {\$/s//$SITE {/" /etc/caddy/Caddyfile
 fi
+# the stream's public view uses its own token instead of the map login
+if grep -q "@protected not path" /etc/caddy/Caddyfile && ! grep -q "/public/\*" /etc/caddy/Caddyfile; then
+  sed -i 's|^\([[:space:]]*@protected not path.*\)$|\1 /public/*|' /etc/caddy/Caddyfile
+fi
 # call uploads use their own key instead of the map login
 if ! grep -q "@protected" /etc/caddy/Caddyfile; then
-  sed -i 's|^\([[:space:]]*\)basic_\?auth {|\1@protected not path /api/call-upload /api/trunk-recorder-call-upload /openmhz/*\n\1basicauth @protected {|' /etc/caddy/Caddyfile
+  sed -i 's|^\([[:space:]]*\)basic_\?auth {|\1@protected not path /api/call-upload /api/trunk-recorder-call-upload /openmhz/* /public/*\n\1basicauth @protected {|' /etc/caddy/Caddyfile
 fi
 systemctl enable caddy
 systemctl restart caddy
@@ -215,6 +224,9 @@ cat <<EOF
     Rdio Scanner format (SDRTrunk, Trunk Recorder plugin):  https://$SITE/api/call-upload
     OpenMHz format (Trunk Recorder "uploadServer"):         https://$SITE/openmhz
     Upload key:  sudo grep UPLOAD_KEY $ENV_FILE
+
+  Public view for the 24/7 YouTube stream (no login, Google News items left out):
+    https://$SITE/public/<token>/      token: sudo grep STREAM_TOKEN $ENV_FILE
 
   If the page doesn't load yet:
     - Make sure ports 80 and 443 are open in the cloud's firewall

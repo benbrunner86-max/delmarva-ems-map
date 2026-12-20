@@ -12,39 +12,90 @@ log = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 
+PRIVATE_AUTHORS = {"Google News"}       # feeds licensed for personal use only: never on the public stream
+
+
+def public_incidents(rows: list[dict]) -> list[dict]:
+    """The calls the public stream may show: no call that came only from a personal-use feed,
+    and no updates quoted from one."""
+    out = []
+    for r in rows:
+        reps = r.get("reports") or []
+        if r.get("source") == "News" and (not reps or all(x.get("author") in PRIVATE_AUTHORS for x in reps)):
+            continue
+        r = dict(r, reports=[x for x in reps if x.get("author") not in PRIVATE_AUTHORS])
+        out.append(r)
+    return out
+
+
+def public_conditions(cond: dict) -> dict:
+    return dict(cond, public_alerts=[a for a in cond.get("public_alerts") or [] if not a.get("private")])
+
+
 class LiveServer:
     def __init__(self, map_cfg: dict):
+        import os
         self.map_cfg = map_cfg
-        self.clients: set[asyncio.Queue] = set()
+        self.stream_token = os.environ.get("STREAM_TOKEN", "")
+        self.clients: dict[asyncio.Queue, bool] = {}          # queue -> public view?
         self.state: list[dict] = []
         self.conditions: dict = {}
 
     async def publish(self, snapshot: list[dict], focus: str | None = None):
         self.state = snapshot
         msg = json.dumps({"incidents": snapshot, "focus": focus})
-        for q in list(self.clients):
-            q.put_nowait(msg)
+        pub = None
+        for q, public in list(self.clients.items()):
+            if public:
+                rows = public_incidents(snapshot)
+                pub = pub or json.dumps({"incidents": rows,
+                                         "focus": focus if any(r["id"] == focus for r in rows) else None})
+                q.put_nowait(pub)
+            else:
+                q.put_nowait(msg)
 
     async def publish_conditions(self, cond: dict):
         self.conditions = cond
         msg = json.dumps({"conditions": cond})
-        for q in list(self.clients):
-            q.put_nowait(msg)
+        pub = json.dumps({"conditions": public_conditions(cond)})
+        for q, public in list(self.clients.items()):
+            q.put_nowait(pub if public else msg)
 
     async def history(self, request):
         rows = self.board.last_24h() if getattr(self, "board", None) else []
-        return web.json_response(rows)
+        return web.json_response(public_incidents(rows) if request.get("public") else rows)
+
+    # ---- the public view used by the 24/7 stream: /public/<token>/ (no login; token required) ----
+    @web.middleware
+    async def public_gate(self, request, handler):
+        if request.path.startswith("/public/"):
+            parts = request.path.split("/")
+            import hmac
+            if len(parts) < 3 or not self.stream_token or not hmac.compare_digest(parts[2], self.stream_token):
+                raise web.HTTPNotFound()
+            request["public"] = True
+        return await handler(request)
+
+    async def public_music(self, request):
+        name = request.match_info["name"]
+        f = (WEB_DIR / "music" / name).resolve()
+        if f.parent != (WEB_DIR / "music").resolve() or not f.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(f)
 
     async def events(self, request):
         resp = web.StreamResponse(headers={"Content-Type": "text/event-stream",
                                            "Cache-Control": "no-cache", "Connection": "keep-alive"})
         await resp.prepare(request)
         q: asyncio.Queue = asyncio.Queue()
-        self.clients.add(q)
+        public = bool(request.get("public"))
+        self.clients[q] = public
         try:
-            await resp.write(f"data: {json.dumps({'incidents': self.state, 'focus': None})}\n\n".encode())
+            rows = public_incidents(self.state) if public else self.state
+            await resp.write(f"data: {json.dumps({'incidents': rows, 'focus': None})}\n\n".encode())
             if self.conditions:
-                await resp.write(f"data: {json.dumps({'conditions': self.conditions})}\n\n".encode())
+                cond = public_conditions(self.conditions) if public else self.conditions
+                await resp.write(f"data: {json.dumps({'conditions': cond})}\n\n".encode())
             while True:
                 try:
                     msg = await asyncio.wait_for(q.get(), timeout=20)
@@ -54,7 +105,7 @@ class LiveServer:
         except (ConnectionResetError, asyncio.CancelledError):
             pass
         finally:
-            self.clients.discard(q)
+            self.clients.pop(q, None)
         return resp
 
     async def music_list(self, request):
@@ -74,7 +125,7 @@ class LiveServer:
         return web.FileResponse(WEB_DIR / "index.html")
 
     async def start(self, host: str, port: int, uploads=None):
-        app = web.Application(client_max_size=10 * 1024 * 1024)
+        app = web.Application(client_max_size=10 * 1024 * 1024, middlewares=[self.public_gate])
         if uploads is not None:
             uploads.routes(app)
         app.router.add_get("/", self.index)
@@ -86,6 +137,16 @@ class LiveServer:
         app.router.add_get("/counties.js", lambda r: web.FileResponse(WEB_DIR / "counties.js"))
         app.router.add_get("/roads.js", lambda r: web.FileResponse(WEB_DIR / "roads.js"))
         app.router.add_get("/labels.js", lambda r: web.FileResponse(WEB_DIR / "labels.js"))
+        pre = "/public/{token}"
+        app.router.add_get(pre, lambda r: web.HTTPFound(r.path + "/"))
+        app.router.add_get(pre + "/", self.index)
+        app.router.add_get(pre + "/events", self.events)
+        app.router.add_get(pre + "/settings", self.settings)
+        app.router.add_get(pre + "/history", self.history)
+        app.router.add_get(pre + "/music/list.json", self.music_list)
+        app.router.add_get(pre + "/music/{name}", self.public_music)
+        for js in ("counties.js", "roads.js", "labels.js"):
+            app.router.add_get(f"{pre}/{js}", lambda r, js=js: web.FileResponse(WEB_DIR / js))
         runner = web.AppRunner(app)
         await runner.setup()
         await web.TCPSite(runner, host, port).start()
