@@ -76,6 +76,10 @@ feeds:
   # Public "calls for service" pages: structured Fire/EMS/crash calls (type, time, street, town, county).
   calls_pages: []
 
+  # Fire companies' public "Live Run Log" pages (nature, time, address, map pin of each call).
+  run_logs:
+    - {name: "St. Michaels FD", url: "https://www.stmichaelsfd.org/incidents", county: Talbot}
+
   # Local news headlines (RSS). Only recent items that sound like an emergency are used.
   news:
     enabled: true

@@ -153,7 +153,10 @@ async def handle_call(rep: Report, board: IncidentBoard, geocoder: Geocoder):
         return await board.update(twin.id, {"details": text[:160]}, text)
     street = f.get("street", "")
     cross = f.get("crossroad", "")
-    loc = await geocoder.locate(f"{street} and {cross}" if cross else street, f.get("city", ""), rep.county)
+    if rep.lat and rep.lon and _category(f.get("nature", "") + " " + text) != "medical":   # exact pin (never for medical)
+        loc = {"lat": rep.lat, "lon": rep.lon, "precision": "street", "town": f.get("city", ""), "county": rep.county}
+    else:
+        loc = await geocoder.locate(f"{street} and {cross}" if cross else street, f.get("city", ""), rep.county)
     nature = f.get("nature", "Call").title().replace("/", " / ")
     cat = _category(nature + " " + text)
     inc = Incident(county=loc["county"] or rep.county, town=f.get("city") or loc["town"] or rep.county,
