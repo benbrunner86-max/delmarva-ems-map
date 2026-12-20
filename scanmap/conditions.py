@@ -276,28 +276,92 @@ def _deg(v):
     return min(nums) if nums else None
 
 
+def _ice_weather(temp, dew, rh, wet_now: str, wet_recent: float):
+    """Is ice possible at this temperature (pavement if known, else air)? Needs a freezing surface AND
+    moisture: precipitation falling now, rain or snow in the last 3 hours that can refreeze, or frost
+    (dew point within 1°F of the surface temperature, or humidity 92%+). Returns a reason or None."""
+    if temp is None or temp > 32:
+        return None
+    if wet_now:
+        return wet_now
+    if wet_recent and wet_recent >= 0.01:
+        return f"{wet_recent:.2f} in. of precipitation in the last 3 hours could refreeze"
+    if dew is not None and dew >= temp - 1:
+        return "frost forming"
+    if rh is not None and rh >= 92:
+        return "frost or freezing fog possible"
+    return None
+
+
+async def _open_meteo(c: httpx.AsyncClient, pts: list[tuple[float, float]]) -> list[dict]:
+    """Current temperature, dew point, humidity, precipitation now and over the last 3 hours."""
+    if not pts:
+        return []
+    r = await c.get("https://api.open-meteo.com/v1/forecast", params={
+        "latitude": ",".join(f"{a:.4f}" for a, _ in pts), "longitude": ",".join(f"{b:.4f}" for _, b in pts),
+        "current": "temperature_2m,dew_point_2m,relative_humidity_2m,precipitation,rain,snowfall,showers",
+        "hourly": "precipitation", "past_hours": 3, "forecast_hours": 0,
+        "temperature_unit": "fahrenheit", "precipitation_unit": "inch", "timezone": "America/New_York"})
+    data = r.json()
+    data = data if isinstance(data, list) else [data]
+    out = []
+    for d in data:
+        cur = d.get("current") or {}
+        snow, rain = cur.get("snowfall") or 0, (cur.get("rain") or 0) + (cur.get("showers") or 0)
+        now = "snow falling" if snow > 0 else "rain or drizzle falling" if rain > 0 else \
+              "precipitation falling" if (cur.get("precipitation") or 0) > 0 else ""
+        out.append({"t": cur.get("temperature_2m"), "dew": cur.get("dew_point_2m"),
+                    "rh": cur.get("relative_humidity_2m"), "now": now,
+                    "recent": sum(x or 0 for x in ((d.get("hourly") or {}).get("precipitation") or []))})
+    return out
+
+
 async def ice(self) -> bool:
-    """Blue 'ice reported' overlay. Shown only when something actually reports bad roads:
-    - a road weather station with pavement at/below freezing AND precipitation falling, or
-      frost forming (dew point at/above the pavement temperature)
-    - a maintenance shop reporting snow/ice coverage on roads in its county
-    - a CHART traffic event describing ice."""
-    spots, counties = [], {}
+    """Blue 'Ice possible' roads, shown only where the weather on that road favors ice right now:
+    - road weather stations: pavement at/below 32°F plus moisture (see _ice_weather); stations without
+      their own moisture sensors use the weather at that spot
+    - roads near towns whose air is at/below 32°F with moisture (no pavement sensor there)
+    - maintenance shops reporting snow/ice coverage, drawn only on that county's roads near a spot
+      where the weather favors ice."""
+    spots, areas, counties = [], [], {}
     b = (37.85, 39.85, -76.5, -75.0)
     async with httpx.AsyncClient(timeout=20) as c:
+        stations = []
         if self.cfg.get("road_weather_url"):
             rows = (await c.get(self.cfg["road_weather_url"])).json().get("data") or []
             for r in rows:
                 lat, lon = r.get("lat"), r.get("lon")
                 if lat is None or not (b[0] <= lat <= b[1] and b[2] <= lon <= b[3]):
                     continue
-                pave, dew = _deg(r.get("pavementTemp")), _deg(r.get("dewPoint"))
-                precip = str(r.get("precipitationType") or "").strip()
-                falling = precip and precip.lower() not in ("none", "n/a", "unknown")
-                if pave is not None and pave <= 32 and (falling or (dew is not None and dew >= pave)):
-                    spots.append({"lat": lat, "lon": lon,
-                                  "desc": f"{r.get('description', '')}: pavement {int(pave)}°F" +
-                                          (f", {precip.lower()}" if falling else ", frost likely")})
+                stations.append(r)
+        towns = [(cty, t, *TOWNS[cty][t]) for cty, ts in CRAWL_TOWNS.items() for t in ts]
+        # only ask the weather service when it could be freezing somewhere (saves requests)
+        cold_station = any((_deg(r.get("pavementTemp")) or 99) <= 34 or (_deg(r.get("airTemp")) or 99) <= 34
+                           for r in stations)
+        cold_town = any((t.get("f") if isinstance(t, dict) else 99) <= 34 for t in self.state.get("temps") or [])
+        if not (cold_station or cold_town or not self.state.get("temps")):
+            self.state["ice"] = {"spots": [], "areas": [], "counties": []}
+            return True
+        wx = await _open_meteo(c, [(r["lat"], r["lon"]) for r in stations] + [(t[2], t[3]) for t in towns])
+        st_wx, town_wx = wx[:len(stations)], wx[len(stations):]
+        for r, w in zip(stations, st_wx):
+            pave = _deg(r.get("pavementTemp"))
+            temp = pave if pave is not None else w.get("t")
+            precip = str(r.get("precipitationType") or "").strip()
+            falling = precip if precip and precip.lower() not in ("none", "n/a", "unknown", "no data available") else ""
+            dew = _deg(r.get("dewPoint"))
+            rh = _deg(r.get("relativeHumidity"))
+            why = _ice_weather(temp, dew if dew is not None else w.get("dew"), rh if rh is not None else w.get("rh"),
+                               falling.lower() or w.get("now", ""), w.get("recent", 0))
+            if why:
+                label = "pavement" if pave is not None else "air"
+                spots.append({"lat": r["lat"], "lon": r["lon"],
+                              "desc": f"Ice possible on {r.get('description', 'this road')}: {label} {int(temp)}°F, {why}"})
+        for (cty, town, lat, lon), w in zip(towns, town_wx):
+            why = _ice_weather(w.get("t"), w.get("dew"), w.get("rh"), w.get("now", ""), w.get("recent", 0))
+            if why:
+                areas.append({"lat": lat, "lon": lon, "county": cty,
+                              "desc": f"Ice possible on roads near {town}: air {round(w['t'])}°F, {why}"})
         if self.cfg.get("road_conditions_url"):
             rows = (await c.get(self.cfg["road_conditions_url"])).json().get("data") or []
             for r in rows:
@@ -307,9 +371,11 @@ async def ice(self) -> bool:
                 bad = [f"{k}: {(r.get(k) or {}).get('description')}" for k in ("interstate", "primary", "secondary")
                        if isinstance(r.get(k), dict) and (r[k].get("group") or 0) >= 1
                        and "coverage" in str(r[k].get("description", "")).lower()]
-                if bad:
-                    counties[county] = "; ".join(bad)
-    self.state["ice"] = {"spots": spots, "counties": [{"county": k, "desc": v} for k, v in counties.items()]}
+                near = [{"lat": x["lat"], "lon": x["lon"]} for x in spots + areas]
+                if bad and near:
+                    counties[county] = {"desc": "; ".join(bad), "near": near}
+    self.state["ice"] = {"spots": spots, "areas": areas,
+                         "counties": [{"county": k, **v} for k, v in counties.items()]}
     return True
 
 

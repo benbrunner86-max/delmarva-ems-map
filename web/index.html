@@ -301,7 +301,7 @@ map.on('zoomend', zoomClass); zoomClass();
 const legend = L.control({position:'bottomleft'});
 legend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.innerHTML =
   '<div><i style="background:#3ddc84"></i>Traffic moving (50+ mph)</div><div><i style="background:#ffd23f"></i>Slow (30–49 mph)</div><div><i style="background:#ff3b3b"></i>Heavy (under 30 mph)</div>' +
-  '<div><i style="background:#5ab4ff"></i>Ice reported</div><div><i class="box" style="background:#ffd23f55;border:1.5px solid #ffd23f"></i>Weather watch</div><div><i class="box" style="background:#ff3b3b55;border:1.5px solid #ff3b3b"></i>Weather warning</div>';
+  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="box" style="background:#ffd23f55;border:1.5px solid #ffd23f"></i>Weather watch</div><div><i class="box" style="background:#ff3b3b55;border:1.5px solid #ff3b3b"></i>Weather warning</div>';
   return d; };
 legend.addTo(map);
 
@@ -389,7 +389,7 @@ function drawCrawl(cond, sample) {
   tr.innerHTML = html + html;
   tr.style.setProperty('--dur', Math.max(25, tr.textContent.length / 2 * 0.09) + 's');
 }
-// ---------- ice: blue roads where ice is reported (only shown when there is some) ----------
+// ---------- ice: blue roads where the weather on that road favors ice (only shown when there is some) ----------
 const iceLayer = L.layerGroup().addTo(map);
 function inRing(pt, ring) { let c = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -401,13 +401,19 @@ function drawIce(ice) {
   if (!ice) return;
   const blue = {pane:'trafficPane', color:'#5ab4ff', weight:9, opacity:.85, lineCap:'round', dashArray:'2 10'};
   const glow = {pane:'trafficPane', color:'#5ab4ff', weight:16, opacity:.25, lineCap:'round', interactive:false};
-  for (const c of ice.counties || []) {          // maintenance shops report coverage county-wide
-    const rings = (typeof COUNTIES !== 'undefined' ? COUNTIES.find(x => x.n === c.county)?.r : null) || [];
+  const near = (q, pts, km) => pts.some(p => map.distance(q, [p.lat, p.lon]) <= km * 1000);
+  // roads near a spot where the weather favors ice (towns, and shop reports limited to those spots)
+  const zones = [...(ice.areas || []).map(a => ({pts:[a], km:8, rings:null, tip:a.desc})),
+                 ...(ice.counties || []).filter(c => (c.near || []).length).map(c => ({pts:c.near, km:13,
+                   rings:(typeof COUNTIES !== 'undefined' ? COUNTIES.find(x => x.n === c.county)?.r : null) || [],
+                   tip:`Ice possible: maintenance crews report snow/ice in ${c.county} County and conditions here favor ice`}))];
+  for (const z of zones) {
     for (const [, , pts] of (typeof ROADS !== 'undefined' ? ROADS : [])) {
       let run = [];
       const flush = () => { if (run.length > 1) { L.polyline(run, glow).addTo(iceLayer);
-        L.polyline(run, blue).bindTooltip(`Ice/snow reported on roads in ${esc(c.county)} County`, {sticky:true}).addTo(iceLayer); } run = []; };
-      for (const q of pts) { if (rings.some(r => inRing(q, r))) run.push(q); else flush(); }
+        L.polyline(run, blue).bindTooltip(esc(z.tip), {sticky:true}).addTo(iceLayer); } run = []; };
+      for (const q of pts) {
+        if (near(q, z.pts, z.km) && (!z.rings || z.rings.some(r => inRing(q, r)))) run.push(q); else flush(); }
       flush();
     }
   }
@@ -742,11 +748,12 @@ function startDemo() {
     shapes:[{type:'Polygon', coordinates:[[[-76.20,38.50],[-75.98,38.47],[-75.93,38.60],[-76.12,38.66],[-76.20,38.50]]]}]};
   document.getElementById('dSilver').onclick = e => demoToggle(e.currentTarget,
     () => demoCond.public_alerts.push(SILVER), () => demoCond.public_alerts = demoCond.public_alerts.filter(a => a !== SILVER));
-  const ICE = {spots:[{lat:38.971596, lon:-76.25064, desc:'US 50 at Kent Narrows Bridge: pavement 30°F, freezing rain'},
-                      {lat:38.591824, lon:-76.04715, desc:'US 50 at Choptank River Bridge: pavement 31°F, frost likely'}],
-               counties:[{county:'Kent', desc:'secondary: Overall Coverage'}]};
+  const ICE = {spots:[{lat:38.971596, lon:-76.25064, desc:'Sample only. Ice possible on US 50 at Kent Narrows Bridge: pavement 30°F, freezing rain'},
+                      {lat:38.591824, lon:-76.04715, desc:'Sample only. Ice possible on US 50 at Choptank River Bridge: pavement 31°F, frost forming'}],
+               areas:[{lat:39.2090, lon:-76.0666, county:'Kent', desc:'Sample only. Ice possible on roads near Chestertown: air 29°F, snow falling'}],
+               counties:[]};
   document.getElementById('dIce').onclick = e => demoToggle(e.currentTarget,
-    () => demoCond.ice = ICE, () => demoCond.ice = {spots:[], counties:[]});
+    () => demoCond.ice = ICE, () => demoCond.ice = {spots:[], areas:[], counties:[]});
   document.getElementById('dTornado').onclick = e => demoToggle(e.currentTarget,
     () => demoCond.alerts.push(TORNADO), () => demoCond.alerts = demoCond.alerts.filter(a => a !== TORNADO));
   setInterval(() => demoPush(), 1000);
