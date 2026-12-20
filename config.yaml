@@ -65,8 +65,7 @@ feeds:
     url: "https://chartexp1.sha.maryland.gov/CHARTExportClientService/getEventMapDataJSON.do"
 
   # Public "calls for service" pages: structured Fire/EMS/crash calls (type, time, street, town, county).
-  calls_pages:
-    - {name: "Eastern Shore Undercover", url: "https://www.easternshoreundercover.com/news-feed.htm"}
+  calls_pages: []
 
   # Local news headlines (RSS). Only recent items that sound like an emergency are used.
   news:
@@ -85,10 +84,8 @@ feeds:
     pages:
       # Find a Page's ID under its About -> Page transparency, or in Meta's Graph API Explorer.
       # Pages Ben wants once Meta approves the app (fill in each Page's numeric ID):
-      # - {id: "", name: "Shore News Beacon"}
       # - {id: "", name: "Rescue Fire Company", county: "Talbot"}
       # - {id: "", name: "Talbot EMS Fire Breaking News", county: "Talbot"}
-      # - {id: "", name: "Eastern Shore Undercover"}
       # - {id: "1234567890", name: "Easton Volunteer Fire Department", county: "Talbot"}
       # - {id: "...", name: "Wicomico County Dept. of Emergency Services", county: "Wicomico"}
       # - {id: "...", name: "Queen Anne's County Dept. of Emergency Services", county: "Queen Anne's"}

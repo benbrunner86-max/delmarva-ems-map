@@ -71,19 +71,20 @@ aside h2{font-size:15px;font-weight:600;margin:0;padding:14px 16px 8px;color:var
 .pin.done{opacity:.55;box-shadow:0 0 0 2px currentColor}
 @keyframes pulse{0%{box-shadow:0 0 0 2px currentColor,0 0 0 0 currentColor}100%{box-shadow:0 0 0 2px currentColor,0 0 0 22px transparent}}
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#0f2134;color:var(--ink);border:1px solid var(--line);box-shadow:0 8px 30px #0008}
-.leaflet-popup-content{margin:12px 14px;font-size:14px;line-height:1.4;min-width:200px}
-.leaflet-popup-content h3{font-family:Outfit,sans-serif;font-size:17px;margin:0 0 4px;line-height:1.15}
+.leaflet-popup-content{margin:10px 12px;font-size:12.5px;line-height:1.35;min-width:190px;max-height:min(34vh,230px);overflow-y:auto;overscroll-behavior:contain}
+.leaflet-popup-content .det{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin-top:3px}
+.leaflet-popup-content h3{font-family:Outfit,sans-serif;font-size:15px;margin:0 0 3px;line-height:1.15}
 .leaflet-popup-content .where{color:var(--sky);font-weight:600}
-.leaflet-popup-content .also{margin-top:8px;padding-top:6px;border-top:1px solid var(--line);font-size:13px}
-.leaflet-popup-content .also b{display:block;color:var(--dim);font-weight:600;font-size:12px;margin-bottom:2px}
-.leaflet-popup-content .also p{margin:3px 0}
+.leaflet-popup-content .also{margin-top:6px;padding-top:5px;border-top:1px solid var(--line);font-size:11.5px}
+.leaflet-popup-content .also b{display:block;color:var(--dim);font-weight:600;font-size:11px;margin-bottom:1px}
+.leaflet-popup-content .also p{margin:2px 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .leaflet-popup-content .also a{color:var(--sky)}
 .leaflet-popup-content .also em{font-style:normal;color:var(--dim)}
 .src{display:inline-block;font:600 11px Inter,sans-serif;padding:1px 7px;border-radius:99px;background:#4fb3e826;color:var(--sky);margin-left:6px;vertical-align:2px;white-space:nowrap}
 .leaflet-popup-content .biz{font-weight:700;color:var(--ink);margin-top:2px}
 .leaflet-popup-content .loc{font-weight:600;margin-top:2px}
-.leaflet-popup-content .loc span{display:block;font-weight:400;color:var(--dim);font-size:13px}
-.leaflet-popup-content .meta{color:var(--dim);font-size:13px;margin:2px 0 6px}
+.leaflet-popup-content .loc span{display:block;font-weight:400;color:var(--dim);font-size:11.5px}
+.leaflet-popup-content .meta{color:var(--dim);font-size:11.5px;margin:1px 0 2px}
 .leaflet-popup-content .tag{display:inline-block;font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;background:#5fd39a26;color:var(--ok);margin-top:6px}
 .alarm{display:inline-block;font:700 12px Outfit,sans-serif;padding:1px 8px;border-radius:99px;background:var(--fire);color:#1a0b00;margin-left:6px;vertical-align:2px;white-space:nowrap}
 .leaflet-popup-content .tag.tr{background:#ffd23f26;color:var(--crash)}
@@ -423,7 +424,7 @@ function locLine(i) {
 const listLoc = i => [i.business, listLoc2(i)].filter(Boolean).join(' · ');
 const listLoc2 = i => i.category === 'fire' ? i.street_name : i.category === 'crash' ? (i.cross_streets || i.landmark) : '';
 function alsoHtml(i) {
-  const r = i.reports || [];
+  const r = (i.reports || []).slice(-2).reverse();   // newest two, newest first
   if (!r.length) return '';
   return `<div class="also"><b>Updates</b>${r.map(e => {
     return `<p>${e.time ? `<em>${esc(e.time)}:</em> ` : ''}${esc(e.text)}</p>`;
@@ -439,7 +440,7 @@ function popupHtml(i) {
     ${i.business ? `<div class="biz">${esc(i.business)}</div>` : ''}
     ${locLine(i)}
     <div class="meta">First called ${esc(i.first_called_local)}${i.precision !== 'street' ? ' · approximate location' : ''}</div>
-    ${i.phase === 'traffic' ? '' : `<div>${esc(i.details)}</div>`}${status}${alsoHtml(i)}`;
+    ${i.phase === 'traffic' || !i.details ? '' : `<div class="det">${esc(i.details)}</div>`}${status}${alsoHtml(i)}`;
 }
 
 function render() {
@@ -452,7 +453,7 @@ function render() {
     let m = markers.get(i.id);
     if (!m) {
       m = L.marker([i.lat, i.lon], {icon, keyboard:true, title:i.nature}).addTo(map)
-        .bindPopup('', {autoPan:false, closeButton:false, maxWidth:300});
+        .bindPopup('', {autoPan:true, autoPanPaddingTopLeft:[10,60], closeButton:false, maxWidth:260});
       m.on('click', () => focus(i.id, true));
       markers.set(i.id, m);
       m._key = key;
@@ -479,7 +480,7 @@ function focus(id, restartTimer) {
   focusId = id;
   const center = L.latLng(i.lat, i.lon);
   const bounds = center.toBounds(cfg.zoom_radius_miles * MI * 2);
-  map.flyToBounds(bounds, {duration:1.4, padding:[20,20]});
+  map.flyToBounds(bounds, {duration:1.4, paddingTopLeft:[20,140], paddingBottomRight:[20,10]});
   if (ring) map.removeLayer(ring);
   ring = L.circle(center, {radius:cfg.zoom_radius_miles * MI, color:'#4fb3e8', weight:1, dashArray:'4 6', fill:false, interactive:false}).addTo(map);
   render();
