@@ -510,7 +510,8 @@ def build_feeds(cfg: dict) -> list:
     import os
     xc = feeds_cfg.get("x") or {}
     x_token = os.environ.get("X_BEARER_TOKEN") or xc.get("bearer_token", "")
-    x_accounts = xc.get("accounts") or [{"username": "shorenewsbeacon", "name": "Shore News Beacon"}]
+    x_accounts = xc.get("accounts") or [{"username": "shorenewsbeacon", "name": "Shore News Beacon"},
+                                        {"username": "ShoreUndercover", "name": "Eastern Shore Undercover"}]
     if x_token and xc.get("enabled", True):
         out.append(XAccountsFeed(x_token, x_accounts))
     nd = feeds_cfg.get("nextdoor", {})

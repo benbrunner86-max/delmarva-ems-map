@@ -111,6 +111,7 @@ feeds:
   x:
     accounts:
       - {username: shorenewsbeacon, name: "Shore News Beacon"}
+      - {username: ShoreUndercover, name: "Eastern Shore Undercover"}
 
   # Nextdoor — apply at developer.nextdoor.com for the Public Agency Feed API
   # (and the Search API if you want public resident posts too).
