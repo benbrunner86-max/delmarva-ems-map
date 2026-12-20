@@ -38,6 +38,15 @@ broadcastify:
       stream_url: ""
     # Somerset: no Broadcastify feed exists — use trunk_recorder for Somerset.
 
+# Calls pushed to this server by a scanner recorder (works with any SOURCE, including none).
+# The key is UPLOAD_KEY in /etc/delmarva-ems.env. Upload addresses:
+#   Rdio Scanner format (SDRTrunk, Trunk Recorder rdioscanner_uploader): https://<map>/api/call-upload
+#   OpenMHz format (Trunk Recorder "uploadServer"):                      https://<map>/openmhz
+# The Fire/EMS talkgroups of Queen Anne's, Talbot, Caroline and Kent are built in. Add others here
+# (talkgroup number: county); unlisted talkgroups are kept only if their label names a county + Fire/EMS.
+uploads:
+  talkgroups: {}
+
 # Your own receiver (RTL-SDR + Trunk Recorder on the Maryland FiRST P25 system).
 # Point this at Trunk Recorder's capture folder. Map talkgroup numbers to counties.
 # Talkgroup lists: radioreference.com -> Maryland FiRST system.

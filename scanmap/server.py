@@ -59,8 +59,10 @@ class LiveServer:
     async def index(self, request):
         return web.FileResponse(WEB_DIR / "index.html")
 
-    async def start(self, host: str, port: int):
-        app = web.Application()
+    async def start(self, host: str, port: int, uploads=None):
+        app = web.Application(client_max_size=10 * 1024 * 1024)
+        if uploads is not None:
+            uploads.routes(app)
         app.router.add_get("/", self.index)
         app.router.add_get("/events", self.events)
         app.router.add_get("/settings", self.settings)

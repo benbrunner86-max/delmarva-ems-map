@@ -50,7 +50,13 @@ async def main(demo: bool):
     transcriber = None
     queue: asyncio.Queue = asyncio.Queue()
 
-    await server.start(cfg["server"].get("host", "0.0.0.0"), cfg["server"].get("port", 8080))
+    uploads = None
+    up_key = os.environ.get("UPLOAD_KEY") or (cfg.get("uploads") or {}).get("key", "")
+    if up_key and not demo:
+        from scanmap.uploads import CallUploads
+        uploads = CallUploads(up_key, queue, (cfg.get("uploads") or {}).get("talkgroups"))
+        log.info("Accepting radio calls pushed to /api/call-upload and /openmhz/<system>/upload")
+    await server.start(cfg["server"].get("host", "0.0.0.0"), cfg["server"].get("port", 8080), uploads)
     sources = build_sources(cfg, demo)
     tasks = [asyncio.create_task(s.run(queue)) for s in sources]
     tasks.append(asyncio.create_task(board.sweeper()))
