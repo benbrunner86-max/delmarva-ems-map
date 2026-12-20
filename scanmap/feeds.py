@@ -1,0 +1,212 @@
+"""Extra information sources besides the radio.
+
+Each feed polls an official API and yields Report objects. The pipeline then
+asks the AI reader whether a report is about a call already on the map (it gets
+attached as "Also reported") or a new event worth its own pin.
+
+- CHART (Maryland SHA traffic incidents): free and public, no sign-up.
+- Facebook Pages: public posts from Pages you list (fire companies, county
+  emergency services, news). Needs a Meta app approved for "Page Public Content
+  Access". Groups and personal profiles can't be read through Meta's API.
+- Nextdoor: the Public Agency Feed (verified agencies) and, optionally, public
+  "anyone" posts through the Search API. Both need Nextdoor developer approval.
+
+Not included: Citizen. It has no developer program or API, and scraping the app
+would break its terms.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+
+import httpx
+
+from .places import COUNTIES
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class Report:
+    source: str              # "CHART", "Facebook", "Nextdoor"
+    author: str              # page / agency name ("Neighbor" for resident posts)
+    text: str
+    url: str = ""
+    county: str = ""
+    lat: float | None = None
+    lon: float | None = None
+    posted_at: float = field(default_factory=time.time)
+    official: bool = True    # agency / news page vs. a resident's post
+    key: str = ""            # unique id so a post is only handled once
+    lanes: str = ""          # CHART lane status
+    closed: bool = False     # CHART: event closed
+
+
+def _ts(v) -> float:
+    if v is None:
+        return time.time()
+    if isinstance(v, (int, float)):
+        return v / 1000 if v > 1e11 else float(v)
+    try:
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return time.time()
+
+
+def _county(text: str) -> str:
+    t = (text or "").lower().replace("queen annes", "queen anne's")
+    return next((c for c in COUNTIES if c.lower() in t), "")
+
+
+class _Poller:
+    every = 60
+
+    def __init__(self):
+        self.seen: set[str] = set()
+
+    async def run(self, queue: asyncio.Queue):
+        first = True
+        while True:
+            try:
+                for r in await self.fetch():
+                    # CHART only returns changes (opened, lanes changed, closed); social posts dedupe here
+                    if r.source != "CHART" and r.key in self.seen:
+                        continue
+                    self.seen.add(r.key)
+                    if first and r.source != "CHART":
+                        continue   # don't replay old social posts at startup
+                    await queue.put(r)
+            except Exception as e:
+                log.warning("%s feed error: %s", type(self).__name__, e)
+            first = False
+            await asyncio.sleep(self.every)
+
+
+# ------------------------------------------------------------------- CHART
+class ChartFeed(_Poller):
+    """Maryland CHART traffic incidents, filtered to the covered counties."""
+
+    def __init__(self, url: str, counties: list[str]):
+        super().__init__()
+        self.url, self.counties = url, {c.lower() for c in counties}
+        self.open: dict[str, Report] = {}
+
+    async def fetch(self) -> list[Report]:
+        async with httpx.AsyncClient(timeout=20) as c:
+            data = (await c.get(self.url)).json()
+        rows = data.get("features") or data.get("data") or data if isinstance(data, (dict, list)) else []
+        if isinstance(rows, dict):
+            rows = rows.get("incidents") or rows.get("items") or []
+        now_open, out = {}, []
+        for row in rows:
+            a = row.get("attributes", row) if isinstance(row, dict) else {}
+            g = row.get("geometry") or {}
+            low = {str(k).lower(): v for k, v in a.items()}
+            county = str(low.get("county") or "")
+            if county.lower().replace(" county", "") not in self.counties and not _county(county):
+                continue
+            key = f"chart:{low.get('id') or low.get('objectid') or low.get('incidentid')}"
+            desc = " ".join(str(low.get(k) or "") for k in ("incidenttype", "description", "name", "routename")).strip()
+            r = Report("CHART", "MD CHART", desc, url="https://chart.maryland.gov/Incidents/GetIncidents",
+                       county=_county(county) or county.replace(" County", ""),
+                       lat=low.get("lat") or g.get("y"), lon=low.get("lon") or g.get("x"),
+                       posted_at=_ts(low.get("starttime") or low.get("startdatetime") or low.get("createtime")),
+                       key=key, lanes=str(low.get("lanesstatus") or low.get("lanestatus") or ""),
+                       closed=bool(low.get("closed")))
+            if r.closed:
+                if key in self.open:
+                    out.append(r)
+                continue
+            now_open[key] = r
+            if key not in self.open or self.open[key].lanes != r.lanes:
+                out.append(r)
+        # events that dropped out of the feed have ended
+        for key, r in self.open.items():
+            if key not in now_open:
+                r.closed = True
+                out.append(r)
+        self.open = now_open
+        return out
+
+
+# ---------------------------------------------------------------- Facebook
+class FacebookPagesFeed(_Poller):
+    every = 120
+    GRAPH = "https://graph.facebook.com/v21.0"
+
+    def __init__(self, token: str, pages: list[dict]):
+        super().__init__()
+        self.token, self.pages = token, pages
+
+    async def fetch(self) -> list[Report]:
+        out = []
+        async with httpx.AsyncClient(timeout=20) as c:
+            for p in self.pages:
+                r = await c.get(f"{self.GRAPH}/{p['id']}/posts", params={
+                    "access_token": self.token, "limit": 10,
+                    "fields": "id,message,created_time,permalink_url"})
+                for post in r.json().get("data", []):
+                    if not post.get("message"):
+                        continue
+                    out.append(Report("Facebook", p.get("name", "Facebook Page"), post["message"],
+                                      url=post.get("permalink_url", ""), county=p.get("county", ""),
+                                      posted_at=_ts(post.get("created_time")), key=f"fb:{post['id']}"))
+                await asyncio.sleep(1)
+        return out
+
+
+# ---------------------------------------------------------------- Nextdoor
+class NextdoorFeed(_Poller):
+    """Endpoint paths follow developer.nextdoor.com; confirm them in the docs
+    Nextdoor gives you when your access is approved (base_url in config.yaml)."""
+    every = 180
+
+    def __init__(self, token: str, base_url: str, areas: list[dict], include_neighbor_posts: bool):
+        super().__init__()
+        self.token, self.base = token, base_url.rstrip("/")
+        self.areas, self.neighbors = areas, include_neighbor_posts
+
+    async def fetch(self) -> list[Report]:
+        out = []
+        headers = {"Authorization": f"Bearer {self.token}"}
+        async with httpx.AsyncClient(timeout=20, headers=headers) as c:
+            for a in self.areas:
+                geo = {"lat": a["lat"], "lon": a["lon"]}
+                r = await c.get(f"{self.base}/agency/feed", params=geo)
+                for post in (r.json().get("posts") or r.json().get("data") or []):
+                    out.append(self._report(post, a, official=True))
+                if self.neighbors:
+                    r = await c.get(f"{self.base}/search/posts", params={**geo, "query": "fire OR crash OR accident OR ambulance OR road closed"})
+                    for post in (r.json().get("posts") or r.json().get("data") or []):
+                        if not post.get("agency_info"):
+                            out.append(self._report(post, a, official=False))
+                await asyncio.sleep(1)
+        return [r for r in out if r.text]
+
+    @staticmethod
+    def _report(post: dict, area: dict, official: bool) -> Report:
+        author = (post.get("author") or {}).get("name", "") if official else "Neighbor"
+        return Report("Nextdoor", author or "Nextdoor agency", post.get("body") or "",
+                      url=post.get("url", ""), county=area.get("county", ""),
+                      posted_at=_ts(post.get("creation_date") or post.get("created_at")),
+                      official=official, key=f"nd:{post.get('id') or hash(post.get('body'))}")
+
+
+def build_feeds(cfg: dict) -> list:
+    feeds_cfg = cfg.get("feeds", {}) or {}
+    counties = COUNTIES
+    out = []
+    ch = feeds_cfg.get("chart", {})
+    if ch.get("enabled", True) and ch.get("url"):
+        out.append(ChartFeed(ch["url"], counties))
+    fb = feeds_cfg.get("facebook", {})
+    if fb.get("enabled") and fb.get("access_token") and fb.get("pages"):
+        out.append(FacebookPagesFeed(fb["access_token"], fb["pages"]))
+    nd = feeds_cfg.get("nextdoor", {})
+    if nd.get("enabled") and nd.get("access_token"):
+        out.append(NextdoorFeed(nd["access_token"], nd.get("base_url", ""), nd.get("areas", []),
+                                nd.get("include_neighbor_posts", False)))
+    return out

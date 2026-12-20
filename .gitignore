@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+tr_captures/
+venv/
+.env

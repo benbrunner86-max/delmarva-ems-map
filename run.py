@@ -1,0 +1,150 @@
+"""Delmarva EMS Incident Map
+
+    python run.py            # uses config.yaml
+    python run.py --demo     # scripted demo calls, no radio or license needed
+
+Then open http://localhost:8080 in a browser.
+"""
+import argparse
+import os
+import asyncio
+import logging
+import time
+from pathlib import Path
+
+import yaml
+
+from scanmap.conditions import Conditions
+from scanmap.extractor import Extractor
+from scanmap.geocoder import Geocoder
+from scanmap.incidents import Incident, IncidentBoard, local_time
+from scanmap.server import LiveServer
+from scanmap.feeds import Report, build_feeds
+from scanmap.sources import build_sources
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+log = logging.getLogger("scanmap")
+
+
+async def main(demo: bool):
+    cfg = yaml.safe_load(Path(os.environ.get("CONFIG_FILE") or Path(__file__).with_name("config.yaml")).read_text())
+    map_cfg = dict(cfg.get("map", {}))
+    # settings can be overridden by environment variables (used by the Oracle Cloud install)
+    cond = cfg.setdefault("conditions", {}) or {}
+    cond["tomtom_api_key"] = os.environ.get("TOMTOM_API_KEY") or cond.get("tomtom_api_key", "")
+    map_cfg["tomtom_api_key"] = cond["tomtom_api_key"]
+    srv = cfg.setdefault("server", {})
+    srv["host"] = os.environ.get("SERVER_HOST") or srv.get("host", "0.0.0.0")
+    srv["port"] = int(os.environ.get("SERVER_PORT") or srv.get("port", 8080))
+    wh = cfg.setdefault("whisper", {})
+    for k, env in (("model", "WHISPER_MODEL"), ("device", "WHISPER_DEVICE"), ("compute_type", "WHISPER_COMPUTE")):
+        if os.environ.get(env):
+            wh[k] = os.environ[env]
+    if os.environ.get("SOURCE"):
+        cfg["source"] = os.environ["SOURCE"]
+    server = LiveServer(map_cfg)
+    board = IncidentBoard(map_cfg, server.publish)
+    extractor = Extractor(cfg.get("ai", {}))
+    geocoder = Geocoder()
+    transcriber = None
+    queue: asyncio.Queue = asyncio.Queue()
+
+    await server.start(cfg["server"].get("host", "0.0.0.0"), cfg["server"].get("port", 8080))
+    sources = build_sources(cfg, demo)
+    tasks = [asyncio.create_task(s.run(queue)) for s in sources]
+    tasks.append(asyncio.create_task(board.sweeper()))
+    tasks.append(asyncio.create_task(Conditions(cfg.get("conditions", {}), server.publish_conditions).run()))
+    if not demo:
+        tasks += [asyncio.create_task(f.run(queue)) for f in build_feeds(cfg)]
+
+    while True:
+        tx = await queue.get()
+        if isinstance(tx, Report):
+            try:
+                await handle_report(tx, board, extractor, geocoder)
+            except Exception:
+                log.exception("Failed handling a %s report", tx.source)
+            continue
+        try:
+            text = tx.text
+            if text is None:
+                if transcriber is None:
+                    from scanmap.transcriber import Transcriber
+                    transcriber = Transcriber(cfg.get("whisper", {}))
+                text = await transcriber.transcribe(tx.audio_path, tx.county)
+            if not text or len(text) < 8:
+                continue
+            log.info("[%s] %s", tx.county, text)
+
+            info = await extractor.extract(text, tx.county, board.open_in(tx.county))
+            action = info.get("action")
+            if action == "update" and info.get("incident_id"):
+                await board.update(info["incident_id"], info, text)
+            elif action == "new":
+                loc = await geocoder.locate(info.get("street", ""), info.get("town", ""), tx.county)
+                inc = Incident(
+                    county=loc["county"], town=loc["town"] or tx.county,
+                    nature=info.get("nature") or "EMS call", category=info.get("category") or "medical",
+                    details=info.get("details", ""), street=info.get("street", ""),
+                    lat=loc["lat"], lon=loc["lon"], precision=loc["precision"],
+                    first_called=tx.received_at or time.time(),
+                    traffic_impact=bool(info.get("traffic_impact")), traffic_note=info.get("traffic_note", ""),
+                    alarm=(int(info["alarm"]) if str(info.get("alarm") or "").isdigit() else None)
+                          if (info.get("category") == "fire") else None)
+                inc.cross_streets = info.get("cross_streets", "") or ""
+                inc.landmark = info.get("landmark", "") or ""
+                inc.business = info.get("business", "") or ""
+                near = {}
+                if loc["precision"] == "street" and (not inc.business or inc.category == "crash"):
+                    near = await geocoder.nearby(inc.lat, inc.lon)
+                    if not inc.business and near.get("business"):
+                        inc.business = near["business"]
+                if inc.category == "crash" and near:
+                    if not inc.cross_streets and near.get("road"):
+                        inc.cross_streets = near["road"]
+                    if not inc.landmark and near.get("landmark") and near.get("business") != inc.business:
+                        inc.landmark = near["landmark"]
+                await board.add(inc, text)
+                log.info("  -> NEW %s in %s, %s (%s-level pin)", inc.nature, inc.town, inc.county, inc.precision)
+        except Exception:
+            log.exception("Failed handling a transmission")
+
+
+async def handle_report(rep: Report, board: IncidentBoard, extractor: Extractor, geocoder: Geocoder):
+    if rep.source == "CHART" and board.by_chart(rep.key):
+        inc = board.by_chart(rep.key)
+        return await board.attach(inc.id, rep, rep.lanes)
+    if rep.closed:
+        return
+    info = await extractor.read_report(rep, board.on_map())
+    log.info("[%s/%s] %s -> %s", rep.source, rep.author, rep.text[:80].replace("\n", " "), info.get("action"))
+    if info.get("action") == "attach" and info.get("incident_id"):
+        await board.attach(info["incident_id"], rep, info.get("summary", ""))
+    elif info.get("action") == "new":
+        if rep.lat and rep.lon:
+            loc = {"lat": float(rep.lat), "lon": float(rep.lon), "precision": "street",
+                   "town": info.get("town", ""), "county": rep.county}
+        else:
+            loc = await geocoder.locate(info.get("street", ""), info.get("town", ""), rep.county or "Talbot")
+        inc = Incident(
+            county=loc["county"] or rep.county, town=loc["town"] or info.get("town", "") or rep.county,
+            nature=info.get("nature") or "Incident", category=info.get("category") or "other",
+            details=info.get("details", ""), street=info.get("street", ""),
+            lat=loc["lat"], lon=loc["lon"], precision=loc["precision"], first_called=rep.posted_at,
+            traffic_impact=bool(info.get("traffic_impact")), traffic_note=rep.lanes or "",
+            source=rep.source, chart_key=rep.key if rep.source == "CHART" else "")
+        inc.cross_streets = info.get("cross_streets", "") or ""
+        inc.business = info.get("business", "") or ""
+        inc.reports.append({"source": rep.source, "author": rep.author, "text": info.get("summary") or rep.text[:140],
+                            "url": rep.url, "official": rep.official, "time": local_time(rep.posted_at)})
+        await board.add(inc, rep.text)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--demo", action="store_true", help="run with scripted demo calls")
+    args = ap.parse_args()
+    try:
+        asyncio.run(main(args.demo))
+    except KeyboardInterrupt:
+        pass

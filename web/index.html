@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delmarva EMS incident map</title>
+<meta name="claude:search" content="A live incident map of the Delmarva peninsula for Eastern Shore Fire and EMS dispatch traffic. Pins appear for each call with town, county, time and nature, and the map zooms to a five-mile area around each one and rotates between active calls. Dark dispatch-board style map with a side list of active calls and a demo mode with sample calls.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0b1726;--sea:#0d2238;--land:#16314d;--land2:#1d4268;--line:#2d5a85;--ink:#e8f1fa;--dim:#8fb0cc;--sky:#4fb3e8;--med:#ff5c8a;--fire:#ff7a1a;--crash:#ffd23f;--ok:#5fd39a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow:hidden;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+h1,h2,.num{font-family:Outfit,Inter,sans-serif}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:10px 16px;background:var(--bg);border-bottom:1px solid var(--line);z-index:2}
+header h1{font-size:22px;font-weight:700;margin:0;line-height:1.05;letter-spacing:-.01em}
+header h1 span{color:var(--sky)}
+.stat{display:flex;align-items:baseline;gap:6px;color:var(--dim);font-size:13px}
+.stat .num{font-size:24px;font-weight:600;color:var(--ink)}
+#mode{margin-left:auto;font-size:13px;color:var(--dim);display:flex;align-items:center;gap:8px}
+#mode i{width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px #5fd39a33}
+#mode.demo i{background:var(--crash);box-shadow:0 0 0 4px #ffd23f33}
+#clock{font-family:Outfit,sans-serif;font-size:20px;font-weight:600}
+</style>
+<header>
+  <h1>Delmarva <span>EMS</span></h1>
+  <div class="stat"><span class="num" id="count">0</span> active calls</div>
+  <div class="stat" id="rotateInfo">Overview</div>
+  <div id="mode"><i></i><span id="modeText">Connecting…</span></div>
+  <div id="clock"></div>
+</header>
+
+<style>
+main{display:grid;grid-template-columns:minmax(0,1fr) 320px;min-height:0}
+#map{background:var(--sea);min-height:0}
+.leaflet-container{background:var(--sea);font:inherit}
+#progress{position:absolute;left:0;bottom:0;height:3px;background:var(--sky);width:0;z-index:500;transition:width 1s linear}
+#mapwrap{position:relative;min-height:0}
+aside{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+aside h2{font-size:15px;font-weight:600;margin:0;padding:14px 16px 8px;color:var(--dim)}
+#list{list-style:none;margin:0;padding:0 8px 8px;overflow-y:auto;flex:1}
+#list li{margin:0}
+#list button{display:block;width:100%;text-align:left;background:none;border:0;border-left:3px solid transparent;border-radius:6px;padding:10px 10px 10px 12px;min-height:44px}
+#list button:hover{background:#ffffff0d}
+#list button.on{background:#4fb3e81f;border-left-color:var(--sky)}
+#list b{display:block;font-weight:600}
+#list b .alarm{font-size:11px;margin-left:6px}
+#list small{color:var(--dim);font-size:13px}
+.empty{color:var(--dim);padding:8px 16px;font-size:14px}
+#demo{border-top:1px solid var(--line);padding:12px 16px;display:none}
+#demo.show{display:block}
+#demo p{margin:0 0 8px;color:var(--dim);font-size:13px}
+#demo div{display:flex;flex-wrap:wrap;gap:8px}
+#demo button{background:#ffffff12;border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-height:40px;font-size:14px}
+#demo button:hover{background:#ffffff22}
+#demo button[aria-pressed=true]{background:#ff3b3b33;border-color:#ff3b3b}
+@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) 38%}aside{border-left:0;border-top:1px solid var(--line)}}
+/* pins */
+.pin{width:22px;height:22px;border-radius:50%;border:3px solid #0b1726;box-shadow:0 0 0 2px currentColor,0 0 18px currentColor;background:currentColor}
+.pin.focus{animation:pulse 1.6s ease-out infinite}
+.pin.traffic{background:transparent;border:3px dashed currentColor;box-shadow:0 0 12px currentColor}
+.pin.done{opacity:.55;box-shadow:0 0 0 2px currentColor}
+@keyframes pulse{0%{box-shadow:0 0 0 2px currentColor,0 0 0 0 currentColor}100%{box-shadow:0 0 0 2px currentColor,0 0 0 22px transparent}}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#0f2134;color:var(--ink);border:1px solid var(--line);box-shadow:0 8px 30px #0008}
+.leaflet-popup-content{margin:12px 14px;font-size:14px;line-height:1.4;min-width:200px}
+.leaflet-popup-content h3{font-family:Outfit,sans-serif;font-size:17px;margin:0 0 4px;line-height:1.15}
+.leaflet-popup-content .where{color:var(--sky);font-weight:600}
+.leaflet-popup-content .also{margin-top:8px;padding-top:6px;border-top:1px solid var(--line);font-size:13px}
+.leaflet-popup-content .also b{display:block;color:var(--dim);font-weight:600;font-size:12px;margin-bottom:2px}
+.leaflet-popup-content .also p{margin:3px 0}
+.leaflet-popup-content .also a{color:var(--sky)}
+.leaflet-popup-content .also em{font-style:normal;color:var(--dim)}
+.src{display:inline-block;font:600 11px Inter,sans-serif;padding:1px 7px;border-radius:99px;background:#4fb3e826;color:var(--sky);margin-left:6px;vertical-align:2px;white-space:nowrap}
+.leaflet-popup-content .biz{font-weight:700;color:var(--ink);margin-top:2px}
+.leaflet-popup-content .loc{font-weight:600;margin-top:2px}
+.leaflet-popup-content .loc span{display:block;font-weight:400;color:var(--dim);font-size:13px}
+.leaflet-popup-content .meta{color:var(--dim);font-size:13px;margin:2px 0 6px}
+.leaflet-popup-content .tag{display:inline-block;font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;background:#5fd39a26;color:var(--ok);margin-top:6px}
+.alarm{display:inline-block;font:700 12px Outfit,sans-serif;padding:1px 8px;border-radius:99px;background:var(--fire);color:#1a0b00;margin-left:6px;vertical-align:2px;white-space:nowrap}
+.leaflet-popup-content .tag.tr{background:#ffd23f26;color:var(--crash)}
+.cty{color:#bcd3e8;font:600 12px Outfit,sans-serif;text-shadow:0 1px 3px #000;background:none;border:0;box-shadow:none;white-space:nowrap}
+.cty.dimmed{color:#6f8ea9;font-weight:500}
+.rt{color:#0b1726;background:#e8f1fa;border:0;border-radius:4px;padding:0 5px;font:700 11px Outfit,sans-serif;box-shadow:none;line-height:16px}
+.rt.maj{background:#ffffff}
+.rt::before{display:none}
+.leaflet-control-attribution{background:#0b1726cc!important;color:var(--dim)!important}
+.leaflet-control-attribution a{color:var(--sky)!important}
+.leaflet-bar a{background:#0f2134;color:var(--ink);border-color:var(--line)}
+</style>
+<main>
+  <div id="mapwrap"><div id="map" style="position:absolute;inset:0"></div><div id="progress"></div></div>
+  <aside>
+    <h2>Active calls</h2>
+    <ul id="list"></ul>
+    <div class="empty" id="emptyMsg">No active calls. Showing all of Delmarva.</div>
+    <div id="demo">
+      <p>Demo mode: sample calls, not real dispatch traffic.</p>
+      <div>
+        <button id="dAdd">Add a call</button>
+        <button id="dBusy">Busy night (12 calls)</button>
+        <button id="dClear">Mark one under control</button>
+        <button id="dSilver">Sample Silver Alert</button>
+        <button id="dTornado">Sample tornado warning</button>
+        <button id="dIce">Sample icy roads</button>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<style>
+#crawl{position:relative;overflow:hidden;background:#07111d;border-top:1px solid var(--line);height:40px;display:flex;align-items:center;z-index:2}
+#crawl .lab{flex:none;height:100%;display:flex;align-items:center;padding:0 14px;background:var(--sky);color:#07111d;font:700 14px Outfit,sans-serif}
+#crawl .win{flex:1;overflow:hidden;height:100%;display:flex;align-items:center}
+#crawl .track{display:inline-flex;white-space:nowrap;animation:crawl var(--dur,60s) linear infinite;padding-left:24px}
+#crawl .track>span{flex:none;margin-right:28px;font-size:15px}
+#crawl .t b{font-family:Outfit,sans-serif;font-weight:600}
+#crawl .w{font-weight:700;padding:2px 10px;border-radius:4px}
+#crawl .w.warning{background:#ff3b3b;color:#fff}
+#crawl .w.watch{background:var(--crash);color:#1a1400}
+#crawl .w.pa{background:#fff;color:#07111d}
+#crawl .w.pa.amber{background:#ffb000;color:#1a1000}
+#crawl .w.pa.silver{background:#c9d3dd;color:#07111d}
+#crawl .w.pa.blue{background:#2f7bff;color:#fff}
+#crawl .w.pa.purple{background:#a970ff;color:#fff}
+#crawl.pa{background:#2a0d0d}
+#crawl.pa .lab{background:#ff3b3b;color:#fff}
+@keyframes crawl{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@media (prefers-reduced-motion:reduce){#crawl .win{overflow-x:auto}}
+.legend{background:#0b1726e6;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--ink);line-height:1.6}
+.legend i{display:inline-block;width:18px;height:5px;border-radius:3px;margin-right:6px;vertical-align:middle}
+.legend i.box{height:10px;width:14px;border-radius:2px}
+/* map labels */
+.lbl{white-space:nowrap;pointer-events:none;transform:translate(-50%,-50%);text-shadow:0 0 3px #000,0 0 6px #000}
+.lbl.town{color:#f1f6fb;font:600 12px Inter,sans-serif}
+.lbl.town::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:#f1f6fb;margin-right:4px;vertical-align:1px}
+.lbl.town.major{font-size:13.5px;font-weight:700}
+.lbl.water.minor{font-size:11px}
+.lbl.water{color:#7fc4ef;font:italic 500 12px Inter,sans-serif;letter-spacing:.02em}
+.lbl.bridge{color:#ffcf99;font:600 11px Inter,sans-serif}
+.lbl.bridge::before{content:"";display:inline-block;width:12px;height:4px;border:2px solid #ffcf99;border-width:2px 0;margin-right:4px;vertical-align:1px}
+#map.z-low .lbl.minor,#map.z-low .lbl.bridge{display:none}
+#map.tt .lbl.town{display:none}
+#map:not(.z-low) .cty{display:none}
+#map.z-mid .lbl.minor{font-size:11px}
+</style>
+<div id="crawl" aria-label="Temperatures and weather alerts">
+  <div class="lab">Weather</div>
+  <div class="win"><div class="track" id="track"><span>Loading conditions…</span></div></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="counties.js"></script>
+<script src="roads.js"></script>
+<script src="labels.js"></script>
+<script>
+{
+const MI = 1609.344;
+const OVERVIEW = [[37.88,-76.42],[39.75,-75.02]];
+const COLORS = {medical:'#ff5c8a', fire:'#ff7a1a', crash:'#ffd23f', other:'#4fb3e8'};
+let cfg = {zoom_radius_miles:5, rotate_2_to_5:60, rotate_6_to_9:45, rotate_10_plus:30,
+           clear_after_under_control:30, clear_after_traffic_impact:180};
+
+const ord = n => n + (['th','st','nd','rd'][(n % 100 - 20) % 10] || ['th','st','nd','rd'][n % 100] || 'th');
+const alarmTag = i => i.category === 'fire' && i.alarm ? `<span class="alarm">${ord(i.alarm)} alarm</span>` : '';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// ---------- map ----------
+const map = L.map('map', {zoomControl:true, attributionControl:true, zoomSnap:0.25});
+map.fitBounds(OVERVIEW);
+// Street tiles load when run from your own computer; county outlines always show.
+const tiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png', {
+  attribution:'&copy; OpenStreetMap contributors &copy; CARTO', subdomains:'abcd', maxZoom:18, opacity:.85
+}).addTo(map);
+if (typeof COUNTIES !== 'undefined') {
+  for (const c of COUNTIES) {
+    const poly = L.polygon(c.r, {color:'#2d5a85', weight:c.c?1.6:1, fillColor:c.c?'#1d4268':'#16314d', fillOpacity:.55, interactive:false}).addTo(map);
+    L.tooltip({permanent:true, direction:'center', className:'cty'+(c.c?'':' dimmed')})
+      .setContent(esc(c.n)).setLatLng(poly.getBounds().getCenter()).addTo(map);
+  }
+}
+
+// Major highways (Natural Earth). Shown when street tiles can't load; hidden once they do.
+const roadLayer = L.layerGroup().addTo(map), roadLabels = L.layerGroup().addTo(map);
+if (typeof ROADS !== 'undefined') {
+  for (const [major, name, pts] of ROADS) {
+    L.polyline(pts, {color:'#0b1726', weight:major?6:4.5, opacity:.9, interactive:false}).addTo(roadLayer);
+    L.polyline(pts, {color:major?'#dfe8f1':'#9fb6cc', weight:major?2.6:1.6, opacity:major?.85:.7, interactive:false}).addTo(roadLayer);
+  }
+  // route numbers with their US / MD / DE / I- prefix, and the highway's name on the Shore
+  const INTERSTATE = new Set(['95','295','495','695','895','83','97','476','76','676']);
+  const US = new Set(['13','50','113','301','9','40','202','222']);
+  const NAMES = {'US 50':'Ocean Gateway', 'US 13':'Ocean Hwy', 'US 301':'Blue Star Memorial Hwy',
+                 'US 113':'Worcester Hwy', 'MD 404':'Shore Hwy', 'DE 1':'Coastal Hwy'};
+  const routeName = (n, lat, lon) => {
+    if (!n) return '';
+    if (INTERSTATE.has(n)) return 'I-' + n;
+    if (n === '1') return lon > -75.9 ? 'DE 1' : 'US 1';
+    if (US.has(n)) return 'US ' + n;
+    if (/^\d+$/.test(n) && lat > 39.3 && lon > -75.5) return 'NJ ' + n;
+    if (/^\d+$/.test(n)) return (lon > -75.79 && lat > 38.45 ? 'DE ' : 'MD ') + n;
+    return n;
+  };
+  const placed = [];
+  for (const [major, name, pts] of ROADS) {
+    if (!name || pts.length < 6) continue;
+    const mid = L.latLng(pts[pts.length >> 1]);
+    if (mid.lat > 39.62 || mid.lng < -76.5 || mid.lng > -74.95) continue;   // label Delmarva-area roads only
+    const rn = routeName(name, mid.lat, mid.lng);
+    if (placed.some(q => q.n === rn && q.p.distanceTo(mid) < 22000)) continue;
+    const onShore = mid.lng > -76.45 && mid.lat < 39.5;
+    const label = NAMES[rn] && onShore && !placed.some(q => q.n === rn && q.named) ? `${rn} · ${NAMES[rn]}` : rn;
+    placed.push({n:rn, p:mid, named:label !== rn});
+    L.tooltip({permanent:true, direction:'center', className:'rt' + (major ? ' maj' : '')})
+      .setContent(esc(label)).setLatLng(mid).addTo(roadLabels);
+  }
+}
+tiles.once('tileload', () => { map.removeLayer(roadLayer); map.removeLayer(roadLabels); });
+// street names from the tile service when zoomed in close (only when running on your computer)
+const streetNames = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png', {subdomains:'abcd', maxZoom:18, pane:'labelPane'});
+map.on('zoomend', () => { if (!cfg.tomtom_api_key && map.getZoom() >= 11) streetNames.addTo(map); else map.removeLayer(streetNames); });
+// With a TomTom key: their night street map (every road, street names, route-number shields)
+// and live traffic colors on every road, refreshed every 5 minutes.
+let ttFlow = null;
+function useTomTom(key) {
+  if (!key) return;
+  map.removeLayer(tiles); map.removeLayer(streetNames);
+  L.tileLayer(`https://api.tomtom.com/map/1/tile/basic/night/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&tileSize=256`,
+    {maxZoom:20, attribution:'&copy; TomTom'}).addTo(map).bringToBack();
+  ttFlow = L.tileLayer(`https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&thickness=7&t={t}`,
+    {pane:'trafficPane', maxZoom:20, opacity:.9, t:() => Math.floor(Date.now() / 300000)}).addTo(map);
+  setInterval(() => ttFlow.redraw(), 300000);
+  document.getElementById('map').classList.add('tt');
+}
+
+// ---------- panes: weather alerts under traffic, traffic under labels, labels under pins ----------
+map.createPane('alertPane').style.zIndex = 410;
+map.createPane('trafficPane').style.zIndex = 420;
+map.createPane('labelPane').style.zIndex = 450;
+map.getPane('labelPane').style.pointerEvents = 'none';
+
+// ---------- towns, water, bridges ----------
+if (typeof LABELS !== 'undefined') {
+  const lbl = (ll, cls, text) => L.marker(ll, {pane:'labelPane', interactive:false, keyboard:false,
+    icon:L.divIcon({className:'', html:`<div class="lbl ${cls}">${esc(text)}</div>`, iconSize:[0,0]})}).addTo(map);
+  for (const [n, la, lo, major] of LABELS.towns) lbl([la, lo], 'town ' + (major ? 'major' : 'minor'), n);
+  const bigWater = /Bay$|Ocean|Sound$|Choptank River$|Nanticoke/;
+  for (const [n, la, lo] of LABELS.water) lbl([la, lo], 'water' + (bigWater.test(n) ? '' : ' minor'), n);
+  for (const [n, la, lo] of LABELS.bridges) lbl([la, lo], 'bridge', n);
+}
+const mapEl = document.getElementById('map');
+const zoomClass = () => { const z = map.getZoom(); mapEl.classList.toggle('z-low', z < 9); mapEl.classList.toggle('z-mid', z >= 9 && z < 10.5); };
+map.on('zoomend', zoomClass); zoomClass();
+
+// ---------- legend ----------
+const legend = L.control({position:'bottomleft'});
+legend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.innerHTML =
+  '<div><i style="background:#3ddc84"></i>Traffic moving (50+ mph)</div><div><i style="background:#ffd23f"></i>Slow (30–49 mph)</div><div><i style="background:#ff3b3b"></i>Heavy (under 30 mph)</div>' +
+  '<div><i style="background:#5ab4ff"></i>Ice reported</div><div><i class="box" style="background:#ffd23f55;border:1.5px solid #ffd23f"></i>Weather watch</div><div><i class="box" style="background:#ff3b3b55;border:1.5px solid #ff3b3b"></i>Weather warning</div>';
+  return d; };
+legend.addTo(map);
+
+// ---------- traffic: color the highway near each CHART speed sensor ----------
+const trafficLayer = L.layerGroup().addTo(map);
+const TCOL = {red:'#ff3b3b', yellow:'#ffd23f', green:'#3ddc84'};
+function proj(la, lo) { return [lo * 111320 * Math.cos(38.6 * Math.PI / 180), la * 110540]; }
+function snap(la, lo) {
+  if (typeof ROADS === 'undefined') return null;
+  const p = proj(la, lo); let best = null;
+  ROADS.forEach((r, ri) => { const pts = r[2];
+    for (let k = 0; k < pts.length - 1; k++) {
+      const a = proj(...pts[k]), b = proj(...pts[k + 1]);
+      const dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2));
+      const d = Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
+      if (!best || d < best.d) best = {d, ri, k, t};
+    } });
+  return best && best.d < 3000 ? best : null;
+}
+function stretch(s, D) {   // points along the road within D meters of the snapped spot
+  const pts = ROADS[s.ri][2], P = pts.map(q => proj(...q));
+  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  const ll = pts => pts;
+  const c = lerp(pts[s.k], pts[s.k + 1], s.t), cp = lerp(P[s.k], P[s.k + 1], s.t);
+  const walk = (dir) => { const out = []; let left = D, prev = cp, prevLL = c, i = dir > 0 ? s.k + 1 : s.k;
+    while (i >= 0 && i < pts.length && left > 0) {
+      const seg = Math.hypot(P[i][0] - prev[0], P[i][1] - prev[1]);
+      if (seg >= left) { out.push(lerp(prevLL, pts[i], left / seg)); left = 0; break; }
+      out.push(pts[i]); left -= seg; prev = P[i]; prevLL = pts[i]; i += dir; }
+    return out; };
+  return [...walk(-1).reverse(), c, ...walk(1)];
+}
+function drawTraffic(speeds) {
+  trafficLayer.clearLayers();
+  if (ttFlow) return;   // TomTom already colors every road
+  for (const s of speeds || []) {
+    const hit = snap(s.lat, s.lon); if (!hit || !TCOL[s.level]) continue;
+    const line = stretch(hit, 2200);
+    L.polyline(line, {pane:'trafficPane', color:'#07111d', weight:10, opacity:.8, lineCap:'round', interactive:false}).addTo(trafficLayer);
+    L.polyline(line, {pane:'trafficPane', color:TCOL[s.level], weight:6, opacity:.95, lineCap:'round'})
+      .bindTooltip(`${esc(s.desc || 'Traffic')}: ${esc(s.mph)} mph`, {sticky:true}).addTo(trafficLayer);
+  }
+}
+
+// ---------- NWS watches (yellow) and warnings (red) ----------
+const alertLayer = L.layerGroup().addTo(map);
+function drawAlerts(alerts) {
+  alertLayer.clearLayers();
+  for (const a of alerts || []) {
+    const c = a.kind === 'warning' ? '#ff3b3b' : '#ffd23f';
+    const style = {pane:'alertPane', color:c, weight:2, fillColor:c, fillOpacity:a.kind === 'warning' ? .22 : .14, dashArray:a.kind === 'watch' ? '6 4' : null};
+    for (const g of a.shapes || []) L.geoJSON(g, {style:() => style, interactive:false}).addTo(alertLayer);
+    for (const rings of a.rings || []) L.polygon(rings, {...style, interactive:false}).addTo(alertLayer);
+  }
+}
+
+// ---------- bottom crawl ----------
+const fmtEnd = t => t ? new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York', weekday:'short'}) : '';
+// Crawl priority:
+//  1. AMBER / Silver / Blue / etc. alert active -> only those (plus any Tornado Warning) until cleared
+//  2. any weather warning -> watches and warnings, no temperatures
+//  3. otherwise -> any watches, then temperatures
+function drawCrawl(cond, sample) {
+  const pub = cond.public_alerts || [];
+  const wx = cond.alerts || [];
+  const wxItem = a => `<span><b class="w ${a.kind === 'warning' ? 'warning' : 'watch'}">${esc(a.event)}</b> ${esc(a.counties.join(', '))}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`;
+  const pubItem = a => `<span><b class="w pa ${esc(a.kind)}">${esc(a.title)}</b> ${esc(String(a.text || '').replace(new RegExp('^' + a.title + '[:\\s-]*', 'i'), ''))}</span>`;
+  let items, label = 'Weather', mode = '';
+  if (pub.length) {
+    items = [...pub.map(pubItem), ...wx.filter(a => a.event === 'Tornado Warning').map(wxItem)];
+    label = 'Alert'; mode = 'pa';
+  } else if (wx.some(a => a.kind === 'warning')) {
+    items = wx.map(wxItem);
+  } else {
+    items = [...wx.map(wxItem), ...(cond.temps || []).map(t => `<span class="t">${esc(t.town)} <b>${esc(t.f)}°</b></span>`)];
+  }
+  if (sample) items.unshift('<span>Sample, not live</span>');
+  if (!items.length) return;
+  const crawl = document.getElementById('crawl');
+  crawl.className = mode;
+  crawl.querySelector('.lab').textContent = label;
+  const tr = document.getElementById('track');
+  const html = items.join('');
+  tr.innerHTML = html + html;
+  tr.style.setProperty('--dur', Math.max(25, tr.textContent.length / 2 * 0.09) + 's');
+}
+// ---------- ice: blue roads where ice is reported (only shown when there is some) ----------
+const iceLayer = L.layerGroup().addTo(map);
+function inRing(pt, ring) { let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [yi, xi] = ring[i], [yj, xj] = ring[j];
+    if ((yi > pt[0]) !== (yj > pt[0]) && pt[1] < (xj - xi) * (pt[0] - yi) / (yj - yi) + xi) c = !c; }
+  return c; }
+function drawIce(ice) {
+  iceLayer.clearLayers();
+  if (!ice) return;
+  const blue = {pane:'trafficPane', color:'#5ab4ff', weight:9, opacity:.85, lineCap:'round', dashArray:'2 10'};
+  const glow = {pane:'trafficPane', color:'#5ab4ff', weight:16, opacity:.25, lineCap:'round', interactive:false};
+  for (const c of ice.counties || []) {          // maintenance shops report coverage county-wide
+    const rings = (typeof COUNTIES !== 'undefined' ? COUNTIES.find(x => x.n === c.county)?.r : null) || [];
+    for (const [, , pts] of (typeof ROADS !== 'undefined' ? ROADS : [])) {
+      let run = [];
+      const flush = () => { if (run.length > 1) { L.polyline(run, glow).addTo(iceLayer);
+        L.polyline(run, blue).bindTooltip(`Ice/snow reported on roads in ${esc(c.county)} County`, {sticky:true}).addTo(iceLayer); } run = []; };
+      for (const q of pts) { if (rings.some(r => inRing(q, r))) run.push(q); else flush(); }
+      flush();
+    }
+  }
+  for (const sp of ice.spots || []) {             // weather stations reading icy pavement
+    const hit = snap(sp.lat, sp.lon);
+    const line = hit ? stretch(hit, 3000) : null;
+    if (line) { L.polyline(line, glow).addTo(iceLayer); L.polyline(line, {...blue, dashArray:null, weight:7}).bindTooltip(esc(sp.desc), {sticky:true}).addTo(iceLayer); }
+    else L.circleMarker([sp.lat, sp.lon], {pane:'trafficPane', radius:9, color:'#5ab4ff', fillOpacity:.5}).bindTooltip(esc(sp.desc)).addTo(iceLayer);
+  }
+}
+// demo only: every highway shown with a traffic color, not just near sensors
+function drawAllRoadTraffic(on) {
+  if (!on || typeof ROADS === 'undefined') return;
+  for (const [major, , pts] of ROADS)
+    L.polyline(pts, {pane:'trafficPane', color:'#3ddc84', weight:major ? 5 : 3.5, opacity:.8, interactive:false}).addTo(trafficLayer);
+}
+function applyConditions(cond, sample) {
+  drawTraffic(cond.speeds); if (cond.all_roads) { const keep = trafficLayer.getLayers(); trafficLayer.clearLayers(); drawAllRoadTraffic(true); keep.forEach(l => l.addTo(trafficLayer)); }
+  drawIce(cond.ice); drawAlerts(cond.alerts); drawCrawl(cond, sample);
+}
+
+// ---------- state ----------
+let incidents = [];          // from server or demo
+const markers = new Map();   // id -> marker
+let focusId = null, rotateTimer = null, nextSwitchAt = 0, curSecs = -1;
+let ring = null;
+
+function pinClass(i, focus) {
+  return 'pin' + (i.phase === 'traffic' ? ' traffic' : '') + (i.phase === 'under_control' ? ' done' : '') + (focus ? ' focus' : '');
+}
+// fires: street name; crashes: cross streets + nearby landmark; medical: town only
+function locLine(i) {
+  if (i.category === 'fire' && i.street_name) return `<div class="loc">${esc(i.street_name)}</div>`;
+  if (i.category === 'crash' && (i.cross_streets || i.landmark))
+    return `<div class="loc">${esc(i.cross_streets || '')}${i.landmark ? `<span>${esc(i.landmark)}</span>` : ''}</div>`;
+  return '';
+}
+const listLoc = i => [i.business, listLoc2(i)].filter(Boolean).join(' · ');
+const listLoc2 = i => i.category === 'fire' ? i.street_name : i.category === 'crash' ? (i.cross_streets || i.landmark) : '';
+function alsoHtml(i) {
+  const r = i.reports || [];
+  if (!r.length) return '';
+  return `<div class="also"><b>Updates</b>${r.map(e => {
+    return `<p>${e.time ? `<em>${esc(e.time)}:</em> ` : ''}${esc(e.text)}</p>`;
+  }).join('')}</div>`;
+}
+const srcTag = i => '';
+function popupHtml(i) {
+  const status = i.phase === 'under_control' ? '<span class="tag">Under control</span>'
+               : i.phase === 'traffic' ? `<span class="tag tr">${esc(i.traffic_note || 'Clearing the roadway')}</span>` : '';
+  const title = i.phase === 'traffic' ? i.label : i.nature;
+  return `<h3>${esc(title)}${i.phase === 'traffic' ? '' : alarmTag(i)}${srcTag(i)}</h3>
+    <div class="where">${esc(i.town)}, ${esc(i.county)} County</div>
+    ${i.business ? `<div class="biz">${esc(i.business)}</div>` : ''}
+    ${locLine(i)}
+    <div class="meta">First called ${esc(i.first_called_local)}${i.precision !== 'street' ? ' · approximate location' : ''}</div>
+    ${i.phase === 'traffic' ? '' : `<div>${esc(i.details)}</div>`}${status}${alsoHtml(i)}`;
+}
+
+function render() {
+  const ids = new Set(incidents.map(i => i.id));
+  for (const [id, m] of markers) if (!ids.has(id)) { map.removeLayer(m); markers.delete(id); }
+  for (const i of incidents) {
+    const color = i.phase === 'traffic' ? COLORS.crash : (COLORS[i.category] || COLORS.other);
+    const icon = L.divIcon({className:'', html:`<div class="${pinClass(i, i.id === focusId)}" style="color:${color}"></div>`, iconSize:[22,22], iconAnchor:[11,11], popupAnchor:[0,-12]});
+    const key = pinClass(i, i.id === focusId) + color + (i.alarm || '') + ((i.reports || []).length);
+    let m = markers.get(i.id);
+    if (!m) {
+      m = L.marker([i.lat, i.lon], {icon, keyboard:true, title:i.nature}).addTo(map)
+        .bindPopup('', {autoPan:false, closeButton:false, maxWidth:300});
+      m.on('click', () => focus(i.id, true));
+      markers.set(i.id, m);
+      m._key = key;
+    } else if (m._key !== key) { m.setIcon(icon); m._key = key; }
+    m.setPopupContent(popupHtml(i));
+  }
+  document.getElementById('count').textContent = incidents.length;
+  document.getElementById('emptyMsg').style.display = incidents.length ? 'none' : 'block';
+  document.getElementById('list').innerHTML = incidents.map(i => `<li><button data-id="${esc(i.id)}" class="${i.id === focusId ? 'on' : ''}">
+      <b>${esc(i.phase === 'traffic' ? i.label : i.nature)}${i.phase === 'traffic' ? '' : alarmTag(i)}${srcTag(i)}</b>
+      <small>${listLoc(i) ? esc(listLoc(i)) + ' · ' : ''}${esc(i.town)}, ${esc(i.county)} · ${esc(i.first_called_local)}${i.phase === 'under_control' ? ' · under control' : ''}</small></button></li>`).join('');
+}
+
+function interval(n) {
+  if (n <= 1) return 0;
+  if (n <= 5) return cfg.rotate_2_to_5;
+  if (n <= 9) return cfg.rotate_6_to_9;
+  return cfg.rotate_10_plus;
+}
+
+function focus(id, restartTimer) {
+  const i = incidents.find(x => x.id === id);
+  if (!i) return overview();
+  focusId = id;
+  const center = L.latLng(i.lat, i.lon);
+  const bounds = center.toBounds(cfg.zoom_radius_miles * MI * 2);
+  map.flyToBounds(bounds, {duration:1.4, padding:[20,20]});
+  if (ring) map.removeLayer(ring);
+  ring = L.circle(center, {radius:cfg.zoom_radius_miles * MI, color:'#4fb3e8', weight:1, dashArray:'4 6', fill:false, interactive:false}).addTo(map);
+  render();
+  document.querySelector('#list button.on')?.scrollIntoView({block:'nearest'});
+  setTimeout(() => markers.get(id)?.openPopup(), 900);
+  if (restartTimer) schedule();
+}
+
+function overview() {
+  focusId = null;
+  if (ring) { map.removeLayer(ring); ring = null; }
+  map.closePopup();
+  map.flyToBounds(OVERVIEW, {duration:1.4});
+  render();
+  schedule();
+}
+
+function schedule() {
+  clearTimeout(rotateTimer);
+  const secs = curSecs = interval(incidents.length);
+  const info = document.getElementById('rotateInfo');
+  if (!incidents.length) { info.textContent = 'Overview'; nextSwitchAt = 0; return; }
+  if (!secs) { info.textContent = 'Holding on 1 call'; nextSwitchAt = 0; return; }
+  info.textContent = `Switching every ${secs}s`;
+  nextSwitchAt = Date.now() + secs * 1000;
+  rotateTimer = setTimeout(() => {
+    const idx = incidents.findIndex(i => i.id === focusId);
+    const next = incidents[(idx + 1) % incidents.length];
+    focus(next.id, true);
+  }, secs * 1000);
+}
+
+function apply(snapshot, newFocus) {
+  const hadFocus = focusId;
+  incidents = snapshot;
+  if (newFocus && incidents.some(i => i.id === newFocus)) return focus(newFocus, true);   // new call: zoom right away
+  if (!incidents.length) return hadFocus ? overview() : (render(), schedule());
+  if (!incidents.some(i => i.id === focusId)) return focus(incidents[0].id, true);       // focused call cleared
+  render();
+  if (interval(incidents.length) !== curSecs) schedule();   // count crossed a threshold
+  markers.get(focusId)?.setPopupContent(popupHtml(incidents.find(i => i.id === focusId)));
+}
+
+document.getElementById('list').addEventListener('click', e => {
+  const b = e.target.closest('button[data-id]');
+  if (b) focus(b.dataset.id, true);
+});
+
+// header clock + progress bar
+setInterval(() => {
+  document.getElementById('clock').textContent = new Date().toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', second:'2-digit', timeZone:'America/New_York'});
+  const p = document.getElementById('progress');
+  const secs = interval(incidents.length);
+  p.style.width = nextSwitchAt && secs ? (100 * (1 - (nextSwitchAt - Date.now()) / (secs * 1000))) + '%' : '0';
+}, 1000);
+
+// ---------- live connection, or demo ----------
+const modeEl = document.getElementById('mode'), modeText = document.getElementById('modeText');
+async function start() {
+  if (location.hash !== '#demo') {
+    try {
+      const r = await fetch('settings', {cache:'no-store'});
+      if (r.ok && (r.headers.get('content-type') || '').includes('json')) {
+        cfg = Object.assign(cfg, await r.json());
+        useTomTom(cfg.tomtom_api_key);
+        const es = new EventSource('events');
+        es.onmessage = ev => { const d = JSON.parse(ev.data); if (d.conditions) applyConditions(d.conditions); if (d.incidents) apply(d.incidents, d.focus); };
+        es.onopen = () => { modeEl.className = ''; modeText.textContent = 'Live'; };
+        es.onerror = () => { modeText.textContent = 'Reconnecting…'; };
+        return;
+      }
+    } catch (e) {}
+  }
+  startDemo();
+}
+
+// ----- demo: a browser-side stand-in for the bot, using the same rules -----
+const SAMPLES = [
+  ['Talbot','Easton',38.776,-76.072,'Fall injury','medical','78 y/o female, possible hip injury',false],
+  ['Wicomico','Salisbury',38.366,-75.575,'MVA with injuries','crash','2 vehicles, one in the roadway',true,'','Rt 50 EB at Rt 13','near downtown Salisbury'],
+  ["Queen Anne's",'Stevensville',38.984,-76.309,'Chest pain','medical','54 y/o male, conscious and breathing',false],
+  ['Dorchester','Cambridge',38.570,-76.074,'House fire','fire','Heavy fire showing, occupants out',false,'Race Street'],
+  ['Caroline','Denton',38.884,-75.829,'Diabetic emergency','medical','62 y/o male',false,'','','','Caroline County Public Library'],
+  ['Kent','Chestertown',39.210,-76.066,'Unresponsive person','medical','Adult, CPR instructions given',false,'','','','Washington College'],
+  ['Somerset','Princess Anne',38.215,-75.690,'Single vehicle crash','crash','Vehicle in ditch, 1 patient',true,'','Rt 13 NB at Mt Vernon Rd','near UMES'],
+  ['Talbot','St. Michaels',38.786,-76.222,'Difficulty breathing','medical','80 y/o male, history of COPD',false],
+  ['Wicomico','Fruitland',38.318,-75.622,'Fall injury','medical','Elderly female, head injury',false,'','','','Dollar General'],
+  ["Queen Anne's",'Grasonville',38.957,-76.198,'MVA','crash','2 vehicles, minor injuries',true,'','Rt 50 WB at Rt 18','near the Kent Narrows bridge'],
+  ['Dorchester','Hurlock',38.626,-75.857,'Seizure','medical','30 y/o female, active seizure',false],
+  ['Caroline','Federalsburg',38.693,-75.775,'Brush fire','fire','Field fire near the roadway, smoke on the road',true,'Rt 313'],
+  ['Kent','Rock Hall',39.139,-76.233,'Allergic reaction','medical','Teen, swelling, conscious',false],
+  ['Somerset','Crisfield',37.983,-75.852,'Abdominal pain','medical','45 y/o male',false],
+  ['Wicomico','Delmar',38.452,-75.573,'Tree down on wires','other','Tree across Rt 54, wires down',true],
+  ['Caroline','Ridgely',38.948,-75.884,'Disabled tractor trailer','crash','Right lane blocked',true,'','MD 404 EB at MD 480','',''],
+];
+// sample "Also reported" items, keyed by town (demo only)
+const SAMPLE_REPORTS = {
+  'Salisbury': [{source:'CHART', author:'MD CHART', text:'US 50 EB at US 13: 1 of 2 lanes closed'},
+                {source:'Facebook', author:'Salisbury Fire Department', text:'Crews on scene of a two-vehicle crash, expect delays on Route 50.'}],
+  'Cambridge': [{source:'Facebook', author:'Cambridge Rescue Fire Co.', text:'Working house fire, avoid Race Street.'},
+                {source:'Nextdoor', author:'Neighbor post', text:'Heavy smoke visible from downtown.'}],
+  'Princess Anne': [{source:'CHART', author:'MD CHART', text:'US 13 NB: right shoulder closed'}],
+  'Ridgely': [{source:'CHART', author:'MD CHART', text:'MD 404 EB at MD 480: right lane closed'}],
+};
+let sampleIdx = 0, demoSeq = 0;
+const fmt = t => new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York'});
+const demoItems = [];
+function demoPush(focusNew) {
+  const now = Date.now();
+  let removed = false;
+  for (let k = demoItems.length - 1; k >= 0; k--) if (demoItems[k].clear_at && now >= demoItems[k].clear_at) { demoItems.splice(k, 1); removed = true; }
+  if (focusNew === undefined && !removed) return;
+  apply(demoItems.map(d => ({...d, label: d.phase === 'traffic' ? `Possible traffic impact because of ${/^[aeiou]/i.test(d.nature)?'an':'a'} ${d.nature.toLowerCase()}` : d.nature})), focusNew);
+}
+function demoAdd() {
+  const s = SAMPLES[sampleIdx++ % SAMPLES.length];
+  const t = Date.now();
+  const it = {id:'demo' + (++demoSeq), county:s[0], town:s[1], lat:s[2] + (Math.random()-.5)*.01, lon:s[3] + (Math.random()-.5)*.01,
+    nature:s[4], category:s[5], details:s[6], traffic_impact:s[7], traffic_note:s[7] ? s[6] : '', precision:'street',
+    alarm: s[5] === 'fire' ? 1 : null,
+    street_name: s[8] || '', cross_streets: s[9] || '', landmark: s[10] || '', business: s[11] || '',
+    source: s[1] === 'Ridgely' ? 'CHART' : 'radio', reports: [],
+    first_called:t / 1000, first_called_local:fmt(t), phase:'active', clear_at:null};
+  demoItems.push(it);
+  demoPush(it.id);
+  // demo: outside reports trickle in a few seconds after the radio call
+  (SAMPLE_REPORTS[it.town] || []).forEach((r, n) => setTimeout(() => {
+    it.reports.push({...r, time: fmt(Date.now())}); demoPush(null);
+  }, it.source === 'CHART' && n === 0 ? 0 : 5000 + n * 6000));
+  // demo: some fires get upgraded a little later
+  if (it.alarm && Math.random() < .7) setTimeout(() => { if (it.phase === 'active') { it.alarm++; it.details = 'Upgraded to a ' + ord(it.alarm) + ' alarm'; demoPush(null); } }, 12000);
+  return it;
+}
+function demoResolve(it) {
+  if (!it || it.phase !== 'active') it = demoItems.find(d => d.phase === 'active');
+  if (!it) return;
+  if (it.traffic_impact) { it.phase = 'traffic'; it.clear_at = Date.now() + cfg.clear_after_traffic_impact * 1000; }
+  else { it.phase = 'under_control'; it.clear_at = Date.now() + cfg.clear_after_under_control * 1000; }
+  demoPush(null);
+}
+let demoCond = null;
+function demoConditions() {
+  const byName = n => (typeof COUNTIES !== 'undefined' ? COUNTIES.find(c => c.n === n)?.r : null) || [];
+  demoCond = {
+    all_roads: true,
+    // sensor locations are CHART's real ones on the Shore; the speeds are samples
+    speeds: [
+      [38.981655,-76.33171,'US 50 West, west of N-27',18],[38.976055,-76.29575,'MD 18 East at Shopping Center Rd',24],
+      [38.97203,-76.253914,'US 50 East past Exit 41 (Kent Narrows)',33],[38.974014,-76.1755,'US 50 WB prior to Exit 45B',41],
+      [38.971935,-76.12298,'US 50 prior to Bloomingdale Rd',62],[38.987675,-76.15365,'US 301 South at MD 456',58],
+      [39.046524,-76.008545,'US 301 South at MD 305',62],[38.802017,-76.0602,'US 50 West near Kennedy St (Easton)',44],
+      [38.93707,-76.0488,'MD 404 West prior to US 50 split',57],[38.9138,-75.89162,'MD 404 West prior to MD 312',61],
+      [38.591984,-76.047165,'US 50 West past Choptank River Bridge',63],[38.424587,-75.67001,'US 50 East past MD 347',58],
+      [38.333588,-75.56924,'US 13 South prior to MD 12',39],[38.38528,-75.407104,'US 50 West past Friendship Rd',60],
+      [39.36302,-75.88127,'MD 213 South past Sassafras River Bridge',55],
+    ].map(([lat, lon, desc, mph]) => ({lat, lon, desc, mph, level: mph < 30 ? 'red' : mph < 50 ? 'yellow' : 'green'})),
+    ice: {spots: [], counties: []},
+    temps: [['Easton',41],['St. Michaels',42],['Centreville',39],['Stevensville',41],['Denton',38],['Federalsburg',39],
+            ['Chestertown',38],['Rock Hall',40],['Cambridge',42],['Hurlock',40],['Salisbury',43],['Delmar',42],
+            ['Princess Anne',44],['Crisfield',45]].map(([town, f]) => ({town, f})),
+    alerts: [
+      {event:'Winter Storm Watch', kind:'watch', counties:['Kent',"Queen Anne's",'Caroline','Talbot'], ends:Date.now() + 18 * 3600e3,
+       rings:['Kent',"Queen Anne's",'Caroline','Talbot'].flatMap(byName)},
+    ],
+    public_alerts: [],
+  };
+  applyConditions(demoCond, true);
+}
+function demoToggle(btn, on, off) {
+  const active = btn.getAttribute('aria-pressed') === 'true';
+  btn.setAttribute('aria-pressed', String(!active));
+  (active ? off : on)();
+  applyConditions(demoCond, true);
+}
+function startDemo() {
+  demoConditions();
+  modeEl.className = 'demo'; modeText.textContent = 'Demo';
+  document.getElementById('demo').classList.add('show');
+  document.getElementById('dAdd').onclick = () => demoAdd();
+  document.getElementById('dBusy').onclick = () => { for (let k = 0; k < 12; k++) setTimeout(demoAdd, k * 250); };
+  document.getElementById('dClear').onclick = () => demoResolve();
+  const SILVER = {kind:'silver', title:'SILVER ALERT', text:'Sample only: 81-year-old man last seen in Easton, driving a silver sedan. If seen, call 911.'};
+  const TORNADO = {event:'Tornado Warning', kind:'warning', counties:['Dorchester'], ends:Date.now() + 45 * 60e3,
+    shapes:[{type:'Polygon', coordinates:[[[-76.20,38.50],[-75.98,38.47],[-75.93,38.60],[-76.12,38.66],[-76.20,38.50]]]}]};
+  document.getElementById('dSilver').onclick = e => demoToggle(e.currentTarget,
+    () => demoCond.public_alerts.push(SILVER), () => demoCond.public_alerts = demoCond.public_alerts.filter(a => a !== SILVER));
+  const ICE = {spots:[{lat:38.971596, lon:-76.25064, desc:'US 50 at Kent Narrows Bridge: pavement 30°F, freezing rain'},
+                      {lat:38.591824, lon:-76.04715, desc:'US 50 at Choptank River Bridge: pavement 31°F, frost likely'}],
+               counties:[{county:'Kent', desc:'secondary: Overall Coverage'}]};
+  document.getElementById('dIce').onclick = e => demoToggle(e.currentTarget,
+    () => demoCond.ice = ICE, () => demoCond.ice = {spots:[], counties:[]});
+  document.getElementById('dTornado').onclick = e => demoToggle(e.currentTarget,
+    () => demoCond.alerts.push(TORNADO), () => demoCond.alerts = demoCond.alerts.filter(a => a !== TORNADO));
+  setInterval(() => demoPush(), 1000);
+  // a gentle scripted evening: a call every ~20s, each resolving 1.5–3 min later
+  const tick = () => {
+    if (demoItems.filter(d => d.phase === 'active').length < 6) {
+      const it = demoAdd();
+      setTimeout(() => demoResolve(it), 90000 + Math.random() * 90000);
+    }
+    setTimeout(tick, 18000 + Math.random() * 8000);
+  };
+  setTimeout(tick, 1500);
+}
+render();
+start();
+}
+</script>
+</body>
+</html>

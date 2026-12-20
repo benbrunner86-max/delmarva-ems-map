@@ -1,0 +1,147 @@
+# Delmarva EMS Incident Map — settings
+# Edit this file, then run:  python run.py
+# Demo mode (no radio, no license needed):  python run.py --demo
+
+# ---------------------------------------------------------------
+# Where the audio comes from: "broadcastify", "trunk_recorder", or "demo"
+# ---------------------------------------------------------------
+source: demo
+
+# Broadcastify — ONLY use with a Broadcastify Developer Program license.
+# Their terms (Section 9) prohibit AI/transcription use of their audio without one.
+# Apply at https://bcfy.io/dev/apply/ — paste the stream URLs they give you below.
+broadcastify:
+  feeds:
+    - county: Talbot
+      name: Talbot County Fire and EMS
+      feed_id: 25166
+      stream_url: ""          # licensed stream URL goes here
+    - county: Queen Anne's
+      name: Queen Anne's County Fire, EMS and Police
+      feed_id: null           # copy the number from the feed's Broadcastify page URL
+      stream_url: ""
+    - county: Caroline
+      name: Caroline County Fire and EMS
+      feed_id: null
+      stream_url: ""
+    - county: Kent
+      name: Kent County Fire Dispatch
+      feed_id: null
+      stream_url: ""
+    - county: Dorchester
+      name: Dorchester County Fire and EMS
+      feed_id: null
+      stream_url: ""
+    - county: Wicomico
+      name: Wicomico County Fire and EMS
+      feed_id: null
+      stream_url: ""
+    # Somerset: no Broadcastify feed exists — use trunk_recorder for Somerset.
+
+# Your own receiver (RTL-SDR + Trunk Recorder on the Maryland FiRST P25 system).
+# Point this at Trunk Recorder's capture folder. Map talkgroup numbers to counties.
+# Talkgroup lists: radioreference.com -> Maryland FiRST system.
+trunk_recorder:
+  capture_dir: ./tr_captures
+  talkgroups:
+    11501: Talbot     # Talbot Fire/EMS Dispatch
+    11502: Talbot     # Talbot TAC 2
+    11503: Talbot
+    11504: Talbot
+    11505: Talbot
+    11506: Talbot
+    11507: Talbot
+    # add Queen Anne's, Caroline, Kent, Dorchester, Wicomico, Somerset dispatch TGs here
+
+# ---------------------------------------------------------------
+# Other information sources (matched to calls on the map as "Also reported")
+# ---------------------------------------------------------------
+feeds:
+  # Maryland CHART traffic incidents — free, public, no sign-up. Fills in lane closures
+  # for crashes and adds road incidents radio didn't catch.
+  chart:
+    enabled: true
+    # CHART's official Traffic Incidents & Events feed (the "Open Json" link on chart.maryland.gov/DataFeeds)
+    url: "https://chartexp1.sha.maryland.gov/CHARTExportClientService/getEventMapDataJSON.do"
+
+  # Facebook — public posts from the Pages you list. Needs a Meta developer app approved for
+  # "Page Public Content Access" (developers.facebook.com). Groups and personal profiles
+  # can't be read through Meta's API.
+  facebook:
+    enabled: false
+    access_token: ""
+    pages:
+      # Find a Page's ID under its About -> Page transparency, or in Meta's Graph API Explorer.
+      # - {id: "1234567890", name: "Easton Volunteer Fire Department", county: "Talbot"}
+      # - {id: "...", name: "Wicomico County Dept. of Emergency Services", county: "Wicomico"}
+      # - {id: "...", name: "Queen Anne's County Dept. of Emergency Services", county: "Queen Anne's"}
+
+  # Nextdoor — apply at developer.nextdoor.com for the Public Agency Feed API
+  # (and the Search API if you want public resident posts too).
+  nextdoor:
+    enabled: false
+    access_token: ""
+    base_url: ""            # from Nextdoor's API docs once you're approved
+    include_neighbor_posts: false   # resident posts are only ever attached to calls, never new pins
+    areas:
+      - {county: "Talbot", lat: 38.774, lon: -76.076}
+      - {county: "Queen Anne's", lat: 39.042, lon: -76.066}
+      - {county: "Caroline", lat: 38.885, lon: -75.827}
+      - {county: "Kent", lat: 39.209, lon: -76.067}
+      - {county: "Dorchester", lat: 38.563, lon: -76.079}
+      - {county: "Wicomico", lat: 38.361, lon: -75.599}
+      - {county: "Somerset", lat: 38.203, lon: -75.692}
+
+  # Citizen isn't supported: it has no API, and scraping the app breaks its terms.
+
+# ---------------------------------------------------------------
+# Road and weather conditions (traffic colors, temperature crawl, NWS watches/warnings)
+# ---------------------------------------------------------------
+conditions:
+  # CHART speed sensors. Red = 0-29 mph, yellow = 30-49, green = 50+ (CHART's own legend).
+  speed_url: "https://chartexp1.sha.maryland.gov/CHARTExportClientService/getTSSMapDataJSON.do"
+  # CHART highway message signs. Maryland posts Silver, AMBER, Blue and Purple Alerts on these.
+  message_sign_url: "https://chartexp1.sha.maryland.gov/CHARTExportClientService/getDMSMapDataJSON.do"
+  # Ice: CHART road weather stations (pavement temperature + precipitation) and the road
+  # conditions SHA maintenance shops report during winter storms.
+  road_weather_url: "https://chartexp1.sha.maryland.gov/CHARTExportClientService/getRWISMapDataJSON.do"
+  road_conditions_url: "https://chartexp1.sha.maryland.gov/CHARTExportClientService/getIPSMapDataJSON.do"
+  # Optional: a free TomTom API key (developer.tomtom.com) adds traffic colors on EVERY road,
+  # not just where CHART has sensors, plus a street map with every road name and route-number
+  # shields. Free tier covers a personal dashboard; traffic refreshes every 5 minutes.
+  tomtom_api_key: ""
+  # Temperatures: Open-Meteo (free, no key). Watches/warnings: api.weather.gov (free, no key).
+
+# ---------------------------------------------------------------
+# Speech-to-text (faster-whisper, runs on your computer, free)
+# ---------------------------------------------------------------
+whisper:
+  model: small.en        # tiny.en (fastest) / base.en / small.en / medium.en (most accurate)
+  device: auto           # auto / cpu / cuda
+  compute_type: auto
+
+# ---------------------------------------------------------------
+# AI that reads each transcript (nature of call, address, "under control", traffic impact).
+# Uses Claude via the Anthropic API. Set ANTHROPIC_API_KEY in your environment.
+# Without a key, a simpler keyword-based reader is used.
+# ---------------------------------------------------------------
+ai:
+  model: claude-haiku-5-5
+
+# ---------------------------------------------------------------
+# Map behavior (timings in seconds)
+# ---------------------------------------------------------------
+map:
+  zoom_radius_miles: 5
+  rotate_2_to_5: 60          # 2–5 active incidents
+  rotate_6_to_9: 45          # 6–9 (you didn't specify — change if you like)
+  rotate_10_plus: 30         # 10 or more
+  clear_after_under_control: 30
+  clear_after_traffic_impact: 180
+  # EMS often never says "under control" on the air. Incidents with no new radio
+  # traffic for this long are cleared automatically so the map doesn't fill up.
+  stale_after_minutes: 90
+
+server:
+  host: 0.0.0.0              # 0.0.0.0 = viewable from other devices on your Wi-Fi
+  port: 8080

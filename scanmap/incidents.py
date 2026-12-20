@@ -1,0 +1,170 @@
+"""Open incidents and the rules for clearing them."""
+from __future__ import annotations
+
+import asyncio
+import re
+import itertools
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+EASTERN = ZoneInfo("America/New_York")
+_ids = itertools.count(1)
+
+
+def street_name(street: str) -> str:
+    """'600 block of Race Street' -> 'Race Street'  (no house numbers on the map)."""
+    s = re.sub(r"^\s*\d+[a-z]?\s*(block\s+of\s+)?", "", street or "", flags=re.I)
+    return s.strip(" ,").title() if s.strip() else ""
+
+
+def local_time(ts: float) -> str:
+    return datetime.fromtimestamp(ts, EASTERN).strftime("%I:%M %p").lstrip("0")
+
+
+@dataclass
+class Incident:
+    county: str
+    town: str
+    nature: str
+    category: str
+    details: str
+    street: str
+    lat: float
+    lon: float
+    precision: str
+    first_called: float
+    id: str = field(default_factory=lambda: f"inc{next(_ids)}")
+    last_heard: float = field(default_factory=time.time)
+    phase: str = "active"            # active | under_control | traffic
+    business: str = ""               # name of the business/office, when the address is one
+    cross_streets: str = ""          # crashes
+    landmark: str = ""               # crashes
+    source: str = "radio"            # radio / CHART / Facebook / Nextdoor
+    chart_key: str = ""              # linked CHART traffic event, if any
+    reports: list = field(default_factory=list)   # "Also reported" entries
+    alarm: int | None = None         # fires only: 1st, 2nd, 3rd alarm...
+    traffic_impact: bool = False
+    traffic_note: str = ""
+    clear_at: float | None = None
+    transcripts: list = field(default_factory=list)
+
+    def label(self) -> str:
+        if self.phase == "traffic":
+            what = self.nature.lower()
+            return f"Possible traffic impact because of {('an ' if what[:1] in 'aeiou' else 'a ')}{what}"
+        return self.nature
+
+    def public(self) -> dict:
+        return {
+            "id": self.id, "county": self.county, "town": self.town,
+            "nature": self.nature, "category": self.category, "details": self.details,
+            "lat": self.lat, "lon": self.lon, "precision": self.precision,
+            "first_called": self.first_called, "first_called_local": local_time(self.first_called),
+            "phase": self.phase, "label": self.label(), "traffic_note": self.traffic_note,
+            "clear_at": self.clear_at, "alarm": self.alarm,
+            # fires show the street name; crashes show cross streets + landmark; medical shows neither
+            "business": self.business, "source": self.source, "reports": self.reports[-4:],
+            "street_name": street_name(self.street) if self.category == "fire" else "",
+            "cross_streets": self.cross_streets if self.category == "crash" else "",
+            "landmark": self.landmark if self.category == "crash" else "",
+        }
+
+
+class IncidentBoard:
+    def __init__(self, map_cfg: dict, on_change):
+        self.cfg = map_cfg
+        self.items: dict[str, Incident] = {}
+        self.on_change = on_change   # async callback(snapshot, focus_id)
+
+    def on_map(self) -> list[dict]:
+        return [i.public() for i in self.items.values() if i.phase in ("active", "traffic")]
+
+    async def attach(self, inc_id: str, rep, summary: str):
+        inc = self.items.get(inc_id)
+        if not inc:
+            return
+        inc.last_heard = time.time()
+        if rep.source == "CHART":
+            inc.chart_key = rep.key
+            if rep.lanes:
+                inc.traffic_note = rep.lanes
+                inc.traffic_impact = True
+            if rep.closed:
+                await self.chart_closed(rep.key)
+                return
+        entry = {"source": rep.source, "author": rep.author if rep.official else "Neighbor post",
+                 "text": summary or rep.text[:140], "url": rep.url, "official": rep.official,
+                 "time": local_time(rep.posted_at)}
+        if not any(e["text"] == entry["text"] for e in inc.reports):
+            inc.reports.append(entry)
+        await self.on_change(self.snapshot(), focus=None)
+
+    def by_chart(self, key: str):
+        return next((i for i in self.items.values() if i.chart_key == key), None)
+
+    async def chart_closed(self, key: str):
+        """CHART says the road event is over."""
+        inc = self.by_chart(key)
+        if not inc:
+            return
+        if inc.source == "CHART" or inc.phase == "traffic":
+            inc.phase = "under_control"
+            inc.traffic_note = "Road reopened"
+            inc.clear_at = min(inc.clear_at or 1e18, time.time() + self.cfg.get("clear_after_under_control", 30))
+        else:
+            inc.traffic_note = "Road reopened"
+        await self.on_change(self.snapshot(), focus=None)
+
+    def open_in(self, county: str) -> list[dict]:
+        return [dict(i.public(), street=i.street) for i in self.items.values()
+                if i.county == county and i.phase == "active"]
+
+    async def add(self, inc: Incident, transcript: str):
+        inc.transcripts.append(transcript)
+        self.items[inc.id] = inc
+        await self.on_change(self.snapshot(), focus=inc.id)
+
+    async def update(self, inc_id: str, info: dict, transcript: str):
+        inc = self.items.get(inc_id)
+        if not inc:
+            return
+        inc.last_heard = time.time()
+        inc.transcripts = (inc.transcripts + [transcript])[-5:]
+        for k in ("nature", "details", "category", "cross_streets", "landmark", "business"):
+            if info.get(k):
+                setattr(inc, k, info[k])
+        try:
+            a = int(info.get("alarm") or 0)
+        except (TypeError, ValueError):
+            a = 0
+        if a and a > (inc.alarm or 0):
+            inc.alarm = a
+        if info.get("traffic_impact"):
+            inc.traffic_impact = True
+            inc.traffic_note = info.get("traffic_note") or inc.traffic_note
+        if info.get("status") == "under_control" and inc.phase == "active":
+            if inc.traffic_impact:
+                inc.phase = "traffic"
+                inc.clear_at = time.time() + self.cfg.get("clear_after_traffic_impact", 180)
+            else:
+                inc.phase = "under_control"
+                inc.clear_at = time.time() + self.cfg.get("clear_after_under_control", 30)
+        await self.on_change(self.snapshot(), focus=None)
+
+    def snapshot(self) -> list[dict]:
+        return sorted((i.public() for i in self.items.values()), key=lambda d: d["first_called"])
+
+    async def sweeper(self):
+        """Removes incidents whose clear time has passed, and stale ones."""
+        stale = self.cfg.get("stale_after_minutes", 90) * 60
+        while True:
+            now, changed = time.time(), False
+            for inc in list(self.items.values()):
+                if (inc.clear_at and now >= inc.clear_at) or (inc.phase == "active" and now - inc.last_heard > stale):
+                    del self.items[inc.id]
+                    changed = True
+            if changed:
+                await self.on_change(self.snapshot(), focus=None)
+            await asyncio.sleep(1)
