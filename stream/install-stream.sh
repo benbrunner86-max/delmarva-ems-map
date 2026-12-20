@@ -48,6 +48,11 @@ if [[ "$keep" == preset || "${keep,,}" == n* ]]; then
   echo "It stays hidden while you paste it."
   read -r -s -p "Stream key: " KEY; echo
   fi
+  KEY="${KEY//[[:space:]]/}"
+  half=$(( ${#KEY} / 2 ))
+  if (( ${#KEY} % 2 == 0 && half > 0 )) && [[ "${KEY:0:half}" == "${KEY:half}" ]]; then
+    KEY="${KEY:0:half}"; echo "The stream key was pasted twice; using it once."
+  fi
   [[ -n "$KEY" && -n "$MAP_URL" ]] || { echo "Both are needed. Nothing was changed."; exit 1; }
   umask 077
   cat > "$ENV_FILE" <<ENV
