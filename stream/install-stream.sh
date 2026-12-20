@@ -26,12 +26,19 @@ say "Installing the Chromium browser (a few minutes the first time)…"
 PLAYWRIGHT_BROWSERS_PATH=$APP/browsers "$APP/venv/bin/python" -m playwright install --with-deps chromium
 chown -R streamer:streamer "$APP"
 
-if [[ -f "$ENV_FILE" ]]; then
+if [[ -n "${STREAM_PRESET:-}" && -s "$STREAM_PRESET" ]]; then
+  # shellcheck disable=SC1090
+  source "$STREAM_PRESET"; keep=preset           # address and key were entered in Oracle Cloud Shell
+elif [[ -f "$ENV_FILE" ]]; then
   read -r -p "Keep the saved map address and YouTube stream key? [Y/n] " keep
 else
   keep=n
 fi
-if [[ "${keep,,}" == n* ]]; then
+if [[ "$keep" == preset ]]; then
+  KEY="$YOUTUBE_STREAM_KEY"
+fi
+if [[ "$keep" == preset || "${keep,,}" == n* ]]; then
+  if [[ "$keep" != preset ]]; then
   echo
   echo "Map address for the stream: the PUBLIC view, https://<your map>/public/<token>/"
   echo "(on the map server: sudo grep STREAM_TOKEN /etc/delmarva-ems.env)"
@@ -40,6 +47,7 @@ if [[ "${keep,,}" == n* ]]; then
   echo "YouTube stream key: YouTube Studio -> Create -> Go live -> Stream -> Stream key."
   echo "It stays hidden while you paste it."
   read -r -s -p "Stream key: " KEY; echo
+  fi
   [[ -n "$KEY" && -n "$MAP_URL" ]] || { echo "Both are needed. Nothing was changed."; exit 1; }
   umask 077
   cat > "$ENV_FILE" <<ENV

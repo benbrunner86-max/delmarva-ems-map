@@ -10,6 +10,20 @@ REPO=https://github.com/benbrunner86-max/delmarva-ems-map
 
 q() { oci "$@" 2>/dev/null; }
 
+# Ask for the map address and YouTube stream key now, so they're ready when the server is.
+SAVED=~/.delmarva-stream.env
+if [[ ! -s "$SAVED" ]]; then
+  echo
+  echo "Map address for the stream: the PUBLIC view, https://<your map>/public/<token>/"
+  read -r -p "Map address: " MAP_URL
+  echo "YouTube stream key: YouTube Studio -> Create -> Go live -> Stream -> Stream key."
+  echo "It stays hidden while you paste it."
+  read -r -s -p "Stream key: " KEY; echo
+  [[ -n "$KEY" && -n "$MAP_URL" ]] || { echo "Both are needed."; exit 1; }
+  (umask 077; printf 'MAP_URL=%s\nYOUTUBE_STREAM_KEY=%s\n' "$MAP_URL" "$KEY" > "$SAVED")
+  echo "Saved. You can leave this running; it will use them when the server is ready."
+fi
+
 say "Checking for an existing server…"
 ID=$(q compute instance list -c "$C" --display-name "$NAME" --lifecycle-state RUNNING --query 'data[0].id' --raw-output || true)
 
@@ -74,9 +88,11 @@ for _ in $(seq 1 40); do
   sleep 6
 done
 
-say "Installing the streamer on the server (answer its two questions)…"
+say "Installing the streamer on the server…"
+scp -q -o StrictHostKeyChecking=accept-new "$SAVED" "ubuntu@$IP:.delmarva-stream.env"
 ssh -t -o StrictHostKeyChecking=accept-new "ubuntu@$IP" \
-  "sudo apt-get update -q && sudo apt-get install -y -q git >/dev/null &&
+  "chmod 600 ~/.delmarva-stream.env && sudo apt-get update -q && sudo apt-get install -y -q git >/dev/null &&
    (cd delmarva-ems-map 2>/dev/null && git pull -q || git clone -q $REPO) &&
-   sudo bash delmarva-ems-map/stream/install-stream.sh"
+   sudo STREAM_PRESET=\$HOME/.delmarva-stream.env bash delmarva-ems-map/stream/install-stream.sh &&
+   rm -f ~/.delmarva-stream.env"
 say "All set. Server: ubuntu@$IP  (connect again from Oracle Cloud Shell with: ssh ubuntu@$IP)"
