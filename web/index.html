@@ -30,12 +30,17 @@ header h1 span{color:var(--sky)}
 #mode i{width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px #5fd39a33}
 #mode.demo i{background:var(--crash);box-shadow:0 0 0 4px #ffd23f33}
 #clock{font-family:Outfit,sans-serif;font-size:20px;font-weight:600}
+#musicBtn{margin-left:auto;background:none;border:1px solid var(--line);border-radius:6px;color:var(--dim);font:600 13px/1 inherit;padding:8px 10px;min-height:34px}
+#musicBtn[aria-pressed=true]{border-color:var(--sky);color:var(--ink)}
+#musicBtn:not([hidden]) + #mode{margin-left:0}
+.legend .credit{margin-top:4px;color:var(--dim);font-size:11px;max-width:220px}
 </style>
 <header>
   <h1>Delmarva <span>EMS</span></h1>
   <div class="stat"><span class="num" id="count">0</span> calls in 24 hrs</div>
   <div class="stat"><span class="num" id="activeCount">0</span> active</div>
   <div class="stat" id="rotateInfo">Overview</div>
+  <button id="musicBtn" aria-pressed="false" title="Background piano music" hidden>♪ Music off</button>
   <div id="mode"><i></i><span id="modeText">Connecting…</span></div>
   <div id="clock"></div>
 </header>
@@ -298,7 +303,8 @@ map.on('zoomend', zoomClass); zoomClass();
 const legend = L.control({position:'bottomleft'});
 legend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.innerHTML =
   '<div><i style="background:#3ddc84"></i>Traffic moving (50+ mph)</div><div><i style="background:#ffd23f"></i>Slow (30–49 mph)</div><div><i style="background:#ff3b3b"></i>Heavy (under 30 mph)</div>' +
-  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="box" style="background:#ffd23f55;border:1.5px solid #ffd23f"></i>Weather watch</div><div><i class="box" style="background:#ff3b3b55;border:1.5px solid #ff3b3b"></i>Weather warning</div>';
+  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="box" style="background:#ffd23f55;border:1.5px solid #ffd23f"></i>Weather watch</div><div><i class="box" style="background:#ff3b3b55;border:1.5px solid #ff3b3b"></i>Weather warning</div>' +
+  '<div class="credit" id="musicCredit"></div>';
   return d; };
 legend.addTo(map);
 
@@ -582,6 +588,55 @@ setInterval(() => {
   const secs = curSecs;
   p.style.width = nextSwitchAt && secs ? (100 * (1 - (nextSwitchAt - Date.now()) / (secs * 1000))) + '%' : '0';
 }, 1000);
+
+// ---------- background music: shuffled, looping piano playlist (credits shown while playing) ----------
+const music = {list:[], order:[], n:0, audio:new Audio(), on:false};
+music.audio.volume = 0.3;
+music.audio.preload = 'auto';
+function musicCredit(t) {
+  const el = document.getElementById('musicCredit');
+  if (!el) return;
+  el.textContent = !t || !music.on ? '' : t.credit ? `♪ ${t.credit}`
+    : `♪ ${t.title || t.file.replace(/\.[^.]+$/, '')}${t.artist ? ' by ' + t.artist : ''}${t.license ? ' (' + t.license + ')' : ''}`;
+}
+function musicNext() {
+  if (!music.list.length) return;
+  if (music.n >= music.order.length) {               // reshuffle after each pass through the playlist
+    music.order = music.list.map((_, k) => k).sort(() => Math.random() - .5); music.n = 0; }
+  const t = music.list[music.order[music.n++]];
+  music.audio.src = 'music/' + encodeURIComponent(t.file);
+  musicCredit(t);
+  music.audio.play().catch(() => {});
+}
+music.audio.addEventListener('ended', musicNext);
+music.audio.addEventListener('error', () => setTimeout(musicNext, 1000));
+function musicSet(on) {
+  music.on = on;
+  const b = document.getElementById('musicBtn');
+  b.setAttribute('aria-pressed', String(on));
+  b.textContent = on ? '♪ Music on' : '♪ Music off';
+  try { localStorage.setItem('music', on ? '1' : '0'); } catch (e) {}
+  if (on) { if (music.audio.src) music.audio.play().catch(() => {}); else musicNext(); }
+  else { music.audio.pause(); musicCredit(null); }
+}
+async function musicInit() {
+  try {
+    const r = await fetch('music/list.json', {cache:'no-store'});
+    if (!r.ok) return;
+    music.list = await r.json();
+  } catch (e) { return; }
+  if (!music.list.length) return;
+  const b = document.getElementById('musicBtn');
+  b.hidden = false;
+  b.onclick = () => musicSet(!music.on);
+  let want = false;
+  try { want = localStorage.getItem('music') === '1'; } catch (e) {}
+  if (want) {                                         // browsers allow sound only after a click on the page
+    musicSet(true);
+    if (music.audio.paused) document.addEventListener('click', () => music.on && music.audio.paused && music.audio.play().catch(() => {}), {once:true});
+  }
+}
+musicInit();
 
 // ---------- live connection, or demo ----------
 const modeEl = document.getElementById('mode'), modeText = document.getElementById('modeText');

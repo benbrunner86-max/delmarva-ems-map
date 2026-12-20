@@ -1,0 +1,15 @@
+# Background music
+
+Put piano tracks here (.mp3, .m4a, .ogg or .wav). The map plays them shuffled, in a loop.
+
+Use only YouTube Audio Library tracks marked **Attribution required** (Creative Commons
+Attribution 4.0). Those may be used outside YouTube as long as the artist is credited, and the map
+shows the credit while each track plays. Tracks with the standard Audio Library license are for
+YouTube videos only, so don't add them.
+
+List each track's credit in `credits.json`, keyed by file name, for example:
+
+    {"Quiet Morning.mp3": {"title": "Quiet Morning", "artist": "Example Artist",
+                           "license": "CC BY 4.0"}}
+
+The credit text YouTube Studio gives you for a track can be pasted as `"credit"` instead.

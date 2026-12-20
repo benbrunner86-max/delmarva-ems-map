@@ -57,6 +57,16 @@ class LiveServer:
             self.clients.discard(q)
         return resp
 
+    async def music_list(self, request):
+        """Background music: audio files in web/music with their credits (credits.json)."""
+        folder = WEB_DIR / "music"
+        try:
+            credits = json.loads((folder / "credits.json").read_text())
+        except Exception:
+            credits = {}
+        files = sorted(f.name for f in folder.glob("*") if f.suffix.lower() in (".mp3", ".m4a", ".ogg", ".wav"))
+        return web.json_response([{"file": f, **(credits.get(f) or {})} for f in files])
+
     async def settings(self, request):
         return web.json_response(self.map_cfg)
 
@@ -71,6 +81,8 @@ class LiveServer:
         app.router.add_get("/events", self.events)
         app.router.add_get("/settings", self.settings)
         app.router.add_get("/history", self.history)
+        app.router.add_get("/music/list.json", self.music_list)
+        app.router.add_static("/music/", WEB_DIR / "music", show_index=False)
         app.router.add_get("/counties.js", lambda r: web.FileResponse(WEB_DIR / "counties.js"))
         app.router.add_get("/roads.js", lambda r: web.FileResponse(WEB_DIR / "roads.js"))
         app.router.add_get("/labels.js", lambda r: web.FileResponse(WEB_DIR / "labels.js"))
