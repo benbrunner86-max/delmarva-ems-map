@@ -35,6 +35,9 @@ say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 # ---------------------------------------------------------------- packages
 say "Installing system packages (Python, ffmpeg, firewall tools)…"
 export DEBIAN_FRONTEND=noninteractive
+# an earlier version added Caddy's own package source; if its signing key didn't import,
+# every "apt-get update" fails, so remove it (Caddy now comes from Ubuntu itself)
+rm -f /etc/apt/sources.list.d/caddy-stable.list
 apt-get update -y
 apt-get install -y python3 python3-venv python3-pip ffmpeg curl ca-certificates \
                    debian-keyring debian-archive-keyring apt-transport-https gnupg iptables-persistent
@@ -58,11 +61,28 @@ sudo -u delmarva "$APP_DIR/venv/bin/pip" install -q -r "$APP_DIR/requirements.tx
 # ---------------------------------------------------------------- settings
 ask_secret() { local p="$1" v; read -r -s -p "$p" v; echo >&2; printf '%s' "$v"; }
 
+NEED_PASS=n
+if [[ ! -f /etc/caddy/Caddyfile ]] || ! grep -Eq "basic_?auth" /etc/caddy/Caddyfile; then NEED_PASS=y; fi
+
 if [[ -f "$ENV_FILE" ]]; then
   say "Keeping your existing settings in $ENV_FILE"
   read -r -p "Change the map username/password or API keys? [y/N] " redo
 else
   redo=y
+fi
+
+# settings were saved but the password step never finished (e.g. an earlier install stopped):
+# ask only for the password
+if [[ "${redo,,}" != y* && $NEED_PASS == y ]]; then
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  say "Map password for user '$MAP_USER' (the earlier install stopped before saving it)"
+  while true; do
+    MAP_PASS=$(ask_secret "Password (at least 10 characters): ")
+    [[ ${#MAP_PASS} -ge 10 ]] && break
+    echo "Too short, try again."
+  done
+  MAP_HASH_PENDING="$MAP_PASS"
 fi
 
 if [[ "${redo,,}" == y* ]]; then
@@ -128,10 +148,7 @@ systemctl restart delmarva-ems
 # ---------------------------------------------------------------- HTTPS + password (Caddy)
 if ! command -v caddy >/dev/null; then
   say "Installing Caddy (HTTPS + password in front of the map)…"
-  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
-  apt-get update -y
-  apt-get install -y caddy
+  apt-get install -y caddy        # from Ubuntu's own package archive
 fi
 
 if [[ -z "${MAP_DOMAIN:-}" ]]; then
@@ -153,7 +170,7 @@ if [[ -n "${MAP_HASH_PENDING:-}" ]]; then
   cat > /etc/caddy/Caddyfile <<EOF
 # Delmarva EMS map: HTTPS + login in front of the bot (which only listens on this server)
 $SITE {
-	basic_auth {
+	basicauth {
 		$MAP_USER $MAP_HASH
 	}
 	reverse_proxy 127.0.0.1:8080
