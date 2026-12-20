@@ -67,7 +67,7 @@ class Incident:
             # fires show the street name; crashes show cross streets + landmark; medical shows neither
             "business": self.business, "source": self.source, "reports": self.reports[-4:],
             "street_name": street_name(self.street) if self.category == "fire" else "",
-            "cross_streets": self.cross_streets if self.category == "crash" else "",
+            "cross_streets": self.cross_streets if (self.category == "crash" or self.source == "CHART") else "",
             "landmark": self.landmark if self.category == "crash" else "",
         }
 

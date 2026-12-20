@@ -122,7 +122,13 @@ class ChartFeed(_Poller):
                        lat=low.get("lat") or g.get("y"), lon=low.get("lon") or g.get("x"),
                        posted_at=_ts(low.get("starttime") or low.get("startdatetime") or low.get("createtime")),
                        key=key, lanes=str(low.get("lanesstatus") or low.get("lanestatus") or ""),
-                       closed=bool(low.get("closed")))
+                       closed=bool(low.get("closed")),
+                       fields={"type": str(low.get("incidenttype") or ""), "direction": str(low.get("direction") or ""),
+                               "where": str(low.get("description") or low.get("name") or ""),
+                               "vehicles": str(low.get("vehicles") or ""),
+                               "responders": [p for p in (low.get("participants") or [])
+                                              if isinstance(p, str) and not p.lower().startswith("chart unit")],
+                               "on_scene": bool(low.get("participantonscene"))})
             if r.closed:
                 if key in self.open:
                     out.append(r)
@@ -261,6 +267,25 @@ INCIDENT_WORDS = ("fire", "blaze", "crash", "collision", "accident", "rollover",
 DEFAULT_NEWS = [
     {"name": "WBOC", "url": "https://www.wboc.com/search/?f=rss&t=article&c=news/local&l=50&s=start_time&sd=desc"},
     {"name": "Salisbury News", "url": "https://sbynews.com/feed"},
+]
+
+
+# Google News searches (its RSS feeds are offered for personal, non-commercial feed readers, which
+# this private map is). Each search covers a group of towns; only emergency-sounding items pass.
+def _gnews(q: str) -> str:
+    from urllib.parse import quote_plus
+    return f"https://news.google.com/rss/search?q={quote_plus(q + ' when:1d')}&hl=en-US&gl=US&ceid=US:en"
+
+
+_EVENTS = "(fire OR crash OR collision OR rescue OR shooting OR drowning OR evacuated OR \"road closed\")"
+GOOGLE_NEWS = [
+    {"name": "Google News", "url": _gnews(f"(Easton OR \"St. Michaels\" OR Oxford OR Trappe OR Tilghman) Talbot MD {_EVENTS}")},
+    {"name": "Google News", "url": _gnews(f"(Centreville OR Stevensville OR \"Kent Island\" OR Grasonville OR Queenstown "
+                                          f"OR Chestertown OR \"Rock Hall\") MD {_EVENTS}")},
+    {"name": "Google News", "url": _gnews(f"(Denton OR Federalsburg OR Ridgely OR Greensboro OR Cambridge OR Hurlock "
+                                          f"OR Dorchester) MD {_EVENTS}")},
+    {"name": "Google News", "url": _gnews(f"(Salisbury OR Fruitland OR Delmar OR \"Princess Anne\" OR Crisfield OR "
+                                          f"Wicomico OR Somerset) MD {_EVENTS}")},
 ]
 
 
@@ -507,6 +532,11 @@ def build_feeds(cfg: dict) -> list:
     rss = feeds_cfg.get("news") or {}        # older config files have no news section: use defaults
     if rss.get("enabled", True):
         out.append(RssFeed(rss.get("feeds") or DEFAULT_NEWS, rss.get("max_age_minutes", 120)))
+    gn = feeds_cfg.get("google_news") or {}
+    if gn.get("enabled", True):
+        g = RssFeed(GOOGLE_NEWS, gn.get("max_age_minutes", 180))
+        g.every = 600
+        out.append(g)
     import os
     xc = feeds_cfg.get("x") or {}
     x_token = os.environ.get("X_BEARER_TOKEN") or xc.get("bearer_token", "")

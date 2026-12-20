@@ -6,6 +6,7 @@
 Then open http://localhost:8080 in a browser.
 """
 import argparse
+import re
 import os
 import asyncio
 import logging
@@ -174,12 +175,71 @@ async def handle_call(rep: Report, board: IncidentBoard, geocoder: Geocoder):
     log.info("  -> CALL %s in %s, %s (%s pin)", inc.nature, inc.town, inc.county, inc.precision)
 
 
+_RESPONDERS = (("fire", "Fire"), ("ems", "EMS"), ("medic", "EMS"), ("police", "Police"), ("msp", "State Police"),
+               ("trooper", "State Police"), ("sheriff", "Sheriff"), ("tow", "Tow"), ("sha", "SHA crew"))
+
+
+def _chart_parts(rep: Report) -> dict:
+    """CHART event -> road, location, lanes and responders in plain words."""
+    f = rep.fields or {}
+    where = re.sub(r"^[A-Za-z ]+@\s*", "", f.get("where", "")).strip()
+    mm = re.search(r"\(MM\s*([\d.]+)\)", where)
+    where = re.sub(r"\s*\((?:MM\s*[\d.]+|[A-Z]{1,3})\)", "", where).strip()
+    road, _, cross = re.split(r"\s+(?:AT|@)\s+", where, maxsplit=1)[0], None, ""
+    m = re.split(r"\s+(?:AT|@)\s+", where, maxsplit=1)
+    road, cross = (m[0], m[1]) if len(m) == 2 else (where, "")
+    road = road.title().replace("Us ", "US ").replace("Md ", "MD ").replace("I-", "I-")
+    cross = cross.title().replace("Us ", "US ").replace("Md ", "MD ")
+    resp = []
+    for p in f.get("responders") or []:
+        for k, label in _RESPONDERS:
+            if k in p.lower() and label not in resp:
+                resp.append(label)
+    direction = f.get("direction", "")
+    direction = "" if direction.lower() in ("none", "") else direction.lower()
+    lanes = (rep.lanes or "").strip()
+    bits = [f.get("vehicles", "").rstrip(".")]
+    bits.append(f"{lanes}" if lanes else "no lanes closed")
+    if resp:
+        bits.append(", ".join(resp) + (" on scene" if f.get("on_scene") else " responding"))
+    return {"type": f.get("type") or "Traffic incident", "road": road, "cross": cross, "direction": direction,
+            "mm": mm.group(1) if mm else "", "lanes": lanes,
+            "details": " · ".join(b for b in bits if b)}
+
+
+async def handle_chart(rep: Report, board: IncidentBoard):
+    p = _chart_parts(rep)
+    existing = board.by_chart(rep.key)
+    if existing:
+        return await board.attach(existing.id, rep, p["lanes"] or "Lanes reopened")
+    if rep.closed or rep.lat is None or rep.lon is None:
+        return
+    nature = p["type"]
+    cat = "fire" if "fire" in nature.lower() else "crash" if any(w in nature.lower() for w in
+                                                                  ("collision", "crash", "personal injury", "property damage", "fatal")) else "other"
+    loc_text = p["road"] + (f" {p['direction']}" if p["direction"] else "")
+    inc = Incident(county=rep.county, town=rep.county, nature=nature, category=cat,
+                   details=p["details"], street=p["road"], lat=float(rep.lat), lon=float(rep.lon),
+                   precision="street", first_called=rep.posted_at, traffic_impact=bool(p["lanes"]),
+                   traffic_note=p["lanes"], source="CHART", chart_key=rep.key, last_heard=rep.posted_at)
+    inc.cross_streets = f"{loc_text} at {p['cross']}" if p["cross"] else loc_text + (f" (mile {p['mm']})" if p["mm"] else "")
+    try:
+        from scanmap.places import TOWNS
+        best = min(((abs(la - inc.lat) + abs(lo - inc.lon), t) for t, (la, lo) in TOWNS.get(rep.county, {}).items()),
+                   default=None)
+        if best and best[0] < 0.12:
+            inc.town = best[1]
+    except Exception:
+        pass
+    await board.add(inc, rep.text)
+    log.info("  -> CHART %s on %s in %s", nature, inc.cross_streets, rep.county)
+
+
 async def handle_report(rep: Report, board: IncidentBoard, extractor: Extractor, geocoder: Geocoder):
     if rep.source == "Calls":
         return await handle_call(rep, board, geocoder)
-    if rep.source == "CHART" and board.by_chart(rep.key):
-        inc = board.by_chart(rep.key)
-        return await board.attach(inc.id, rep, rep.lanes)
+    if rep.source == "CHART":
+        return await handle_chart(rep, board)
     if rep.closed:
         return
     info = await extractor.read_report(rep, board.on_map())
