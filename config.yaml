@@ -97,6 +97,8 @@ feeds:
     pages:
       # Find a Page's ID under its About -> Page transparency, or in Meta's Graph API Explorer.
       # Pages Ben wants once Meta approves the app (fill in each Page's numeric ID):
+      # - {id: "", name: "Eastern Shore Undercover", county: ""}
+      # - {id: "", name: "Shore News Beacon", county: ""}
       # - {id: "", name: "Rescue Fire Company", county: "Talbot"}
       # - {id: "", name: "Talbot EMS Fire Breaking News", county: "Talbot"}
       # - {id: "1234567890", name: "Easton Volunteer Fire Department", county: "Talbot"}
