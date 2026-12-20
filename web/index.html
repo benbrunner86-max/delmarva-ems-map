@@ -135,6 +135,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
         <button id="dClear">Mark one under control</button>
         <button id="dSilver">Sample Silver Alert</button>
         <button id="dTornado">Sample tornado warning</button>
+        <button id="dCoastal">Sample coastal flood warning</button>
         <button id="dIce">Sample icy roads</button>
       </div>
     </div>
@@ -303,7 +304,7 @@ map.on('zoomend', zoomClass); zoomClass();
 const legend = L.control({position:'bottomleft'});
 legend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.innerHTML =
   '<div><i style="background:#3ddc84"></i>Traffic moving (50+ mph)</div><div><i style="background:#ffd23f"></i>Slow (30–49 mph)</div><div><i style="background:#ff3b3b"></i>Heavy (under 30 mph)</div>' +
-  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="box" style="background:#ffd23f55;border:1.5px solid #ffd23f"></i>Weather watch</div><div><i class="box" style="background:#ff3b3b55;border:1.5px solid #ff3b3b"></i>Weather warning</div>' +
+  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="box" style="background:#ffd23f55;border:1.5px solid #ffd23f"></i>Watch (weather, coastal flood)</div><div><i class="box" style="background:#ff3b3b55;border:1.5px solid #ff3b3b"></i>Warning (weather, coastal flood)</div>' +
   '<div class="credit" id="musicCredit"></div>';
   return d; };
 legend.addTo(map);
@@ -436,6 +437,9 @@ function drawAllRoadTraffic(on) {
 function applyConditions(cond, sample) {
   drawTraffic(cond.speeds); if (cond.all_roads) { const keep = trafficLayer.getLayers(); trafficLayer.clearLayers(); drawAllRoadTraffic(true); keep.forEach(l => l.addTo(trafficLayer)); }
   drawIce(cond.ice); drawAlerts(cond.alerts); drawCrawl(cond, sample);
+  const had = wxList.length;
+  wxList = (cond.alerts || []).filter(a => (a.shapes || []).length || (a.rings || []).length);
+  if (!had && wxList.length && !incidents.length) schedule();     // start touring the warning areas
 }
 
 // ---------- state ----------
@@ -517,6 +521,7 @@ function focus(id, restartTimer) {
   const i = incidents.find(x => x.id === id);
   if (!i) return overview();
   focusId = id;
+  showingArea = false;
   const center = L.latLng(i.lat, i.lon);
   const bounds = center.toBounds(cfg.zoom_radius_miles * MI * 2);
   map.flyToBounds(bounds, {duration:1.4, paddingTopLeft:[20,140], paddingBottomRight:[20,10]});
@@ -547,20 +552,55 @@ function dwell(i, n) {
   return Math.max(10, Math.round(base * w));
 }
 
+// ---- watch / warning areas join the tour: one area after every few calls ----
+let wxList = [], wxIdx = -1, showingArea = false, sinceArea = 0, areaPopup = null;
+const AREA_SECS = 25;
+const areaEvery = () => incidents.length <= 2 ? 1 : incidents.length <= 6 ? 2 : 3;   // calls between areas
+function showArea() {
+  if (!wxList.length) return false;
+  wxIdx = (wxIdx + 1) % wxList.length;
+  const a = wxList[wxIdx];
+  const layer = L.featureGroup([...(a.shapes || []).map(g => L.geoJSON(g)), ...(a.rings || []).map(r => L.polygon(r))]);
+  const b = layer.getBounds();
+  if (!b.isValid()) return false;
+  showingArea = true; sinceArea = 0;
+  if (ring) { map.removeLayer(ring); ring = null; }
+  map.closePopup();
+  map.flyToBounds(b, {duration:1.6, padding:[40, 40], paddingTopLeft:[40, 150], maxZoom:11});
+  const kind = a.kind === 'warning' ? 'Warning' : 'Watch';
+  areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:280, className:'areaPop'}).setLatLng(b.getCenter())
+    .setContent(`<h3 style="color:${a.kind === 'warning' ? '#ff6b6b' : '#ffd23f'}">${esc(a.event)}</h3>
+      <div class="where">${esc((a.counties || []).join(', '))} ${a.counties && a.counties.length === 1 ? 'County' : 'Counties'}</div>
+      ${a.ends ? `<div class="meta">${kind} in effect until ${esc(fmtEnd(a.ends))}</div>` : ''}
+      ${a.headline ? `<div class="det">${esc(a.headline)}</div>` : ''}`);
+  setTimeout(() => showingArea && areaPopup.openOn(map), 1000);
+  render();
+  schedule();
+  return true;
+}
+
+function step() {
+  const due = wxList.length && !showingArea && (!incidents.length || sinceArea >= areaEvery());
+  if (due && showArea()) return;
+  showingArea = false;
+  if (!incidents.length) { if (!showArea()) overview(); return; }
+  sinceArea++;
+  const idx = incidents.findIndex(i => i.id === focusId);
+  focus(incidents[(idx + 1) % incidents.length].id, true);
+}
+
 function schedule() {
   clearTimeout(rotateTimer);
   const cur = incidents.find(i => i.id === focusId);
-  const secs = curSecs = cur ? dwell(cur, incidents.length) : interval(incidents.length);
+  let secs = showingArea ? AREA_SECS : cur ? dwell(cur, incidents.length) : interval(incidents.length);
   const info = document.getElementById('rotateInfo');
-  if (!incidents.length) { info.textContent = 'Overview'; nextSwitchAt = 0; return; }
-  if (!secs) { info.textContent = 'Holding on 1 call'; nextSwitchAt = 0; return; }
-  info.textContent = `Next call in ${secs}s`;
+  if (!incidents.length && !wxList.length) { info.textContent = 'Overview'; nextSwitchAt = 0; curSecs = 0; return; }
+  if (!secs && !wxList.length) { info.textContent = 'Holding on 1 call'; nextSwitchAt = 0; curSecs = 0; return; }
+  if (!secs) secs = incidents.length ? cfg.rotate_2_to_5 : 2;   // one call (or none) plus warning areas
+  curSecs = secs;
+  info.textContent = showingArea ? `Weather area · next in ${secs}s` : `Next in ${secs}s`;
   nextSwitchAt = Date.now() + secs * 1000;
-  rotateTimer = setTimeout(() => {
-    const idx = incidents.findIndex(i => i.id === focusId);
-    const next = incidents[(idx + 1) % incidents.length];
-    focus(next.id, true);
-  }, secs * 1000);
+  rotateTimer = setTimeout(step, secs * 1000);
 }
 
 function apply(snapshot, newFocus) {
@@ -572,7 +612,7 @@ function apply(snapshot, newFocus) {
   if (!incidents.length) return hadFocus ? overview() : (render(), schedule());
   if (!incidents.some(i => i.id === focusId)) return focus(incidents[0].id, true);       // focused call cleared
   render();
-  if (dwell(incidents.find(i => i.id === focusId), incidents.length) !== curSecs) schedule();
+  if (!showingArea && dwell(incidents.find(i => i.id === focusId), incidents.length) !== curSecs) schedule();
   markers.get(focusId)?.setPopupContent(popupHtml(incidents.find(i => i.id === focusId)));
 }
 
@@ -775,6 +815,11 @@ function startDemo() {
                counties:[]};
   document.getElementById('dIce').onclick = e => demoToggle(e.currentTarget,
     () => demoCond.ice = ICE, () => demoCond.ice = {spots:[], areas:[], counties:[]});
+  const COASTAL = {event:'Coastal Flood Warning', kind:'warning', counties:['Dorchester', 'Somerset'], ends:Date.now() + 9 * 3600e3,
+    headline:'Sample only. Coastal Flood Warning: 1.5 to 2.5 feet of inundation above ground level in low-lying areas near shorelines and tidal waterways.',
+    shapes:[{type:'Polygon', coordinates:[[[-76.35,38.20],[-75.95,38.15],[-75.75,37.95],[-76.05,37.92],[-76.35,38.20]]]}]};
+  document.getElementById('dCoastal').onclick = e => demoToggle(e.currentTarget,
+    () => demoCond.alerts.push(COASTAL), () => demoCond.alerts = demoCond.alerts.filter(a => a !== COASTAL));
   document.getElementById('dTornado').onclick = e => demoToggle(e.currentTarget,
     () => demoCond.alerts.push(TORNADO), () => demoCond.alerts = demoCond.alerts.filter(a => a !== TORNADO));
   setInterval(() => demoPush(), 1000);
