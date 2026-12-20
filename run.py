@@ -81,6 +81,11 @@ async def main(demo: bool):
             action = info.get("action")
             if action == "update" and info.get("incident_id"):
                 await board.update(info["incident_id"], info, text)
+            elif action == "new" and board.similar(tx.county, info.get("town", ""), info.get("category") or "medical",
+                                                   tx.received_at or time.time()):
+                twin = board.similar(tx.county, info.get("town", ""), info.get("category") or "medical",
+                                     tx.received_at or time.time())
+                await board.update(twin.id, info, text)
             elif action == "new":
                 loc = await geocoder.locate(info.get("street", ""), info.get("town", ""), tx.county)
                 inc = Incident(
@@ -135,6 +140,11 @@ async def handle_call(rep: Report, board: IncidentBoard, geocoder: Geocoder):
         info = {"details": text[:160], "status": "under_control" if under else "active",
                 "traffic_impact": existing.category == "crash" and any(w in text.lower() for w in ("lane", "road", "blocked", "closed", "tow"))}
         return await board.update(existing.id, info, text)
+    nature0 = f.get("nature", "Call").title()
+    twin = board.similar(rep.county, f.get("city", ""), _category(nature0 + " " + text), rep.posted_at)
+    if twin:                                  # radio already put this call on the map
+        twin.chart_key = rep.key
+        return await board.update(twin.id, {"details": text[:160]}, text)
     street = f.get("street", "")
     cross = f.get("crossroad", "")
     loc = await geocoder.locate(f"{street} and {cross}" if cross else street, f.get("city", ""), rep.county)

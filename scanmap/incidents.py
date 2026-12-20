@@ -101,6 +101,14 @@ class IncidentBoard:
             inc.reports.append(entry)
         await self.on_change(self.snapshot(), focus=None)
 
+    def similar(self, county: str, town: str, category: str, ts: float, window: float = 1800):
+        """An open incident that is probably the same event (same county + town + kind, close in time)."""
+        for i in self.items.values():
+            if i.phase == "active" and i.county == county and (i.town or "").lower() == (town or "").lower() \
+                    and i.category == category and abs(i.first_called - ts) < window:
+                return i
+        return None
+
     def by_chart(self, key: str):
         return next((i for i in self.items.values() if i.chart_key == key), None)
 

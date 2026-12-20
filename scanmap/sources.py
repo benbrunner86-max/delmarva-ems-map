@@ -132,6 +132,97 @@ class TrunkRecorderSource:
             await asyncio.sleep(1)
 
 
+# -------------------------------------------------------------------- OpenMHz
+# Community-run Trunk Recorder feeds of the Maryland FiRST system, published on openmhz.com.
+# Only Fire/EMS dispatch and fireground talkgroups are used.
+OPENMHZ_DEFAULT = [
+    {"system": "esps", "talkgroups": {
+        **{n: "Queen Anne's" for n in range(11301, 11307)},
+        **{n: "Talbot" for n in range(11501, 11508)},
+        **{n: "Caroline" for n in range(12001, 12007)},
+        **{n: "Kent" for n in (12801, 12802, 12803, 12804, 12805, 12806, 12810, 12824)}}},
+    # Wicomico's own P25 system; talkgroups are picked automatically (Fire/EMS names)
+    {"system": "wicmdp25", "county": "Wicomico", "auto": True},
+]
+_FIRE_TG = ("fire", "ems", "medic", "rescue", "fd ", "fd-", "fireground", "fg ", "disp")
+_NOT_FIRE = ("law", "pd", "police", "sheriff", "so ", "detention", "school", "bus", "public works", "roads",
+             "water", "parks", "court", "aging")
+
+
+class OpenMhzSource:
+    API = "https://api.openmhz.com"
+
+    def __init__(self, systems: list[dict], every: float = 20.0, min_len: float = 1.5):
+        self.systems, self.every, self.min_len = systems, every, min_len
+        self.outdir = Path(tempfile.gettempdir()) / "delmarva-ems"
+        self.outdir.mkdir(exist_ok=True)
+        self.seen: set[str] = set()
+
+    async def _talkgroups(self, c, sysd: dict) -> dict:
+        tgs = {int(k): v for k, v in (sysd.get("talkgroups") or {}).items()}
+        if sysd.get("auto"):
+            r = await c.get(f"{self.API}/{sysd['system']}/talkgroups")
+            data = r.json()
+            rows = data.get("talkgroups", data) if isinstance(data, dict) else data
+            rows = rows.values() if isinstance(rows, dict) else rows
+            for t in rows:
+                name = f"{t.get('alpha', '')} {t.get('description', '')}".lower()
+                if any(w in name for w in _FIRE_TG) and not any(w in name for w in _NOT_FIRE):
+                    tgs[int(t["num"])] = sysd["county"]
+            log.info("OpenMHz %s: using %d Fire/EMS talkgroups", sysd["system"], len(tgs))
+        return tgs
+
+    async def run(self, queue: asyncio.Queue):
+        import httpx
+        headers = {"User-Agent": "DelmarvaEMSMap/1.0 (private incident dashboard)"}
+        async with httpx.AsyncClient(timeout=20, headers=headers, follow_redirects=True) as c:
+            tg_maps = {}
+            for sysd in self.systems:
+                try:
+                    tg_maps[sysd["system"]] = await self._talkgroups(c, sysd)
+                except Exception as e:
+                    log.warning("OpenMHz %s talkgroups: %s", sysd["system"], e)
+                    tg_maps[sysd["system"]] = {int(k): v for k, v in (sysd.get("talkgroups") or {}).items()}
+            first = True
+            while True:
+                for sysd in self.systems:
+                    name, tgs = sysd["system"], tg_maps.get(sysd["system"], {})
+                    if not tgs:
+                        continue
+                    try:
+                        calls = (await c.get(f"{self.API}/{name}/calls")).json().get("calls", [])
+                    except Exception as e:
+                        log.warning("OpenMHz %s: %s", name, e)
+                        continue
+                    for call in sorted(calls, key=lambda x: x.get("time", "")):
+                        cid = call.get("_id")
+                        if not cid or f"{name}:{cid}" in self.seen:
+                            continue
+                        self.seen.add(f"{name}:{cid}")
+                        if first:
+                            continue                     # don't replay calls from before startup
+                        county = tgs.get(int(call.get("talkgroupNum", -1)))
+                        if not county or float(call.get("len") or 0) < self.min_len or not call.get("url"):
+                            continue
+                        try:
+                            audio = (await c.get(call["url"])).content
+                        except Exception as e:
+                            log.warning("OpenMHz audio %s: %s", cid, e)
+                            continue
+                        path = self.outdir / f"omhz_{name}_{cid}.m4a"
+                        path.write_bytes(audio)
+                        from datetime import datetime
+                        try:
+                            ts = datetime.fromisoformat(call["time"].replace("Z", "+00:00")).timestamp()
+                        except Exception:
+                            ts = time.time()
+                        await queue.put(Transmission(county, received_at=ts, audio_path=str(path)))
+                first = False
+                if len(self.seen) > 20000:
+                    self.seen = set(list(self.seen)[-5000:])
+                await asyncio.sleep(self.every)
+
+
 # ----------------------------------------------------------------------- Demo
 DEMO_SCRIPT = [
     ("Talbot", "Talbot Medic 61, Station 60, respond to the 100 block of Goldsborough Street, Easton, for a 78 year old female, fall with hip injury."),
@@ -165,6 +256,10 @@ class DemoSource:
 def build_sources(cfg: dict, demo: bool):
     if demo or cfg.get("source") == "demo":
         return [DemoSource()]
+    if cfg.get("source") == "openmhz":
+        systems = (cfg.get("openmhz") or {}).get("systems") or OPENMHZ_DEFAULT
+        log.info("Audio from OpenMHz: %s", ", ".join(x["system"] for x in systems))
+        return [OpenMhzSource(systems)]
     if cfg.get("source") == "none":
         log.info("No radio audio source: showing real CHART, news, weather and alerts only")
         return []
