@@ -40,23 +40,29 @@ if [[ -z "$ID" || "$ID" == "null" ]]; then
 
   [[ -f ~/.ssh/id_rsa.pub ]] || ssh-keygen -t rsa -b 4096 -N "" -f ~/.ssh/id_rsa -q
 
-  say "Creating the server (Always Free: 4 cores, 24 GB)…"
-  for AD in $(oci iam availability-domain list -c "$C" --query 'data[].name' --raw-output | tr -d '[]",'); do
-    echo "  trying $AD"
-    if ID=$(oci compute instance launch -c "$C" --availability-domain "$AD" --display-name "$NAME" \
-              --shape VM.Standard.A1.Flex --shape-config '{"ocpus":4,"memoryInGBs":24}' \
-              --image-id "$IMG" --subnet-id "$SUB" --assign-public-ip true \
-              --boot-volume-size-in-gbs 50 --ssh-authorized-keys-file ~/.ssh/id_rsa.pub \
-              --wait-for-state RUNNING --query 'data.id' --raw-output 2>/tmp/launch.err); then
-      break
-    fi
-    ID=""
-    grep -o '"message": "[^"]*"' /tmp/launch.err | head -1
+  ADS=$(oci iam availability-domain list -c "$C" --query 'data[].name' --raw-output | tr -d '[]",')
+  TRIES="${TRIES:-30}"                       # rounds; one round every ~3 minutes
+  for round in $(seq 1 "$TRIES"); do
+    say "Creating the server, round $round of $TRIES (4 cores/24 GB, or 2 cores/12 GB)…"
+    for SIZE in '{"ocpus":4,"memoryInGBs":24}' '{"ocpus":2,"memoryInGBs":12}'; do
+      for AD in $ADS; do
+        if ID=$(oci compute instance launch -c "$C" --availability-domain "$AD" --display-name "$NAME" \
+                  --shape VM.Standard.A1.Flex --shape-config "$SIZE" \
+                  --image-id "$IMG" --subnet-id "$SUB" --assign-public-ip true \
+                  --boot-volume-size-in-gbs 50 --ssh-authorized-keys-file ~/.ssh/id_rsa.pub \
+                  --wait-for-state RUNNING --query 'data.id' --raw-output 2>/tmp/launch.err); then
+          echo "  created in $AD with $SIZE"
+          break 3
+        fi
+        ID=""
+        echo "  $AD $SIZE: $(grep -o '"message": "[^"]*"' /tmp/launch.err | head -1 | cut -d'"' -f4)"
+      done
+    done
+    [[ "$round" -lt "$TRIES" ]] && sleep 150
   done
   if [[ -z "$ID" ]]; then
     echo
-    echo "Oracle has no free Ampere capacity in your region right now (this is common)."
-    echo "Run this script again in a while; it picks up where it left off."
+    echo "Oracle still has no free Ampere capacity. Run this script again later; it picks up where it left off."
     exit 1
   fi
 fi
