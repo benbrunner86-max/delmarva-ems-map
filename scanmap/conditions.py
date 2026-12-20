@@ -186,7 +186,11 @@ class Conditions:
                 p = f.get("properties", {})
                 event = p.get("event", "")
                 pa = PUBLIC_EVENTS.get(event)
-                if pa:                                       # statewide: AMBER / Blue Alerts, full text
+                if pa:                                       # AMBER / Blue Alerts on the Eastern Shore, full text
+                    from .statealerts import on_shore
+                    # areaDesc lists every county for statewide alerts, so only the alert's own words count
+                    if not on_shore(" ".join(str(p.get(k) or "") for k in ("description", "headline", "instruction"))):
+                        continue
                     public.append({"kind": pa, "title": f"{pa.upper()} ALERT",
                                    "text": _clean(" ".join(x for x in (p.get("description") or p.get("headline"),
                                                                         p.get("instruction")) if x), 1500),
@@ -239,8 +243,9 @@ class Conditions:
                 if isinstance(v, str) and any(w in str(k).lower() for w in ("message", "text")))
             text = _clean(text.replace("[nl]", " ").replace("[np]", " "))
             up = text.upper()
+            from .statealerts import on_shore
             for kind in ("AMBER", "SILVER", "BLUE", "PURPLE", "YELLOW"):
-                if f"{kind} ALERT" in up:
+                if f"{kind} ALERT" in up and on_shore(text):           # only alerts naming a Shore place
                     found.setdefault((kind, up), {"kind": kind.lower(), "title": f"{kind} ALERT",
                                                   "text": text, "ends": None})
         self._sign_public = list(found.values())

@@ -107,7 +107,7 @@ class IncidentBoard:
         self.history = {k: v for k, v in self.history.items()
                         if (v.get("cleared_at") or now) >= cutoff or v.get("first_called", now) >= cutoff}
         self._save()
-        await self._notify(snapshot, focus=focus)
+        await self._notify(self.last_24h(), focus=focus)
 
     def _cleared(self, inc_id: str):
         rec = self.history.get(inc_id)
@@ -132,6 +132,7 @@ class IncidentBoard:
             row = dict(v)
             if v.get("cleared_at"):
                 row["cleared_local"] = local_time(v["cleared_at"])
+                row["phase"] = "cleared"
             out.append(row)
         return sorted(out, key=lambda d: -d.get("first_called", 0))
 
@@ -233,6 +234,8 @@ class IncidentBoard:
                     del self.items[inc.id]
                     self._cleared(inc.id)
                     changed = True
-            if changed:
+            tick = getattr(self, "_tick", 0) + 1
+            self._tick = tick
+            if changed or tick % 300 == 0:          # every 5 minutes, so calls older than 24 h drop off
                 await self.on_change(self.snapshot(), focus=None)
             await asyncio.sleep(1)

@@ -24,29 +24,55 @@ import httpx
 
 log = logging.getLogger(__name__)
 
+# Maryland's Eastern Shore: the nine counties and their towns. Alerts elsewhere in the state are left out.
+SHORE_COUNTIES = ("Caroline", "Cecil", "Dorchester", "Kent", "Queen Anne's", "Somerset", "Talbot", "Wicomico",
+                  "Worcester")
+_EXTRA_PLACES = ("Eastern Shore", "Kent Island", "Delmarva", "Elkton", "North East", "Rising Sun", "Perryville",
+                 "Chesapeake City", "Cecilton", "Port Deposit", "Charlestown", "Ocean City", "Berlin", "Snow Hill",
+                 "Pocomoke", "Ocean Pines", "West Ocean City", "Bishopville", "Girdletree", "Stockton")
+
+
+def _shore_places() -> list[str]:
+    from .places import TOWNS
+    names = set(SHORE_COUNTIES) | set(_EXTRA_PLACES)
+    for c, ts in TOWNS.items():
+        names |= set(ts)
+    return sorted(names, key=len, reverse=True)
+
+
+def on_shore(text: str, county: str = "") -> bool:
+    """True if the alert names a place on Maryland's Eastern Shore."""
+    import re as _re
+    c = (county or "").replace(" County", "").replace("Queen Annes", "Queen Anne's").strip()
+    if c:
+        return any(c.lower() == x.lower() for x in SHORE_COUNTIES)
+    t = " " + _re.sub(r"[^a-z' ]", " ", (text or "").lower()) + " "
+    for p in _shore_places():
+        if f" {p.lower()} " in t:
+            return True
+    return False
+
+
 KINDS = ("amber", "silver", "purple", "blue", "yellow", "ebony", "endangered")
 SEARCHES = [f'"{k.title()} Alert" Maryland when:3d' for k in ("amber", "silver", "purple", "blue", "yellow")]
 KEEP_HOURS = 72
 
-SYSTEM = """You read a news item about a Maryland public safety alert (AMBER, Silver, Purple, Blue, Yellow).
-Return JSON only:
-{"is_alert": true if this item is about a specific AMBER/Silver/Purple/Blue/Yellow alert issued in Maryland,
- "kind": "amber" | "silver" | "purple" | "blue" | "yellow",
- "status": "active" | "canceled" | "found",
- "name": full name of the missing person (or the suspect, for Blue/Yellow) or "",
- "age": "" or number as text,
- "description": physical description and clothing in one short line, or "",
- "condition": medical or cognitive condition mentioned, or "",
- "last_seen": place last seen (town, road), or "",
- "last_seen_time": when last seen, as written, or "",
- "vehicle": year, color, make, model, or "",
- "plate": license plate with state, or "",
- "direction": direction of travel or possible destination, or "",
- "suspect": person they may be with (AMBER), with description, or "",
- "agency": police agency handling it, or "",
- "phone": number to call with information, or "",
- "county": Maryland county where last seen, or ""}
-Use only facts written in the item. Never guess."""
+SYSTEM = """You read one news item or post about a Maryland public safety alert (AMBER, Silver, Purple, Blue or Yellow Alert).
+Reply with one JSON object and nothing else, using exactly these keys:
+{"is_alert": false, "kind": "", "status": "active", "name": "", "age": "", "description": "", "condition": "",
+ "last_seen": "", "last_seen_time": "", "vehicle": "", "plate": "", "direction": "", "suspect": "",
+ "agency": "", "phone": "", "county": ""}
+Rules:
+- is_alert: true only if the item is about one specific AMBER, Silver, Purple, Blue or Yellow Alert issued in Maryland.
+- kind: "amber", "silver", "purple", "blue" or "yellow".
+- status: "active", or "canceled" if the alert was canceled, or "found" if the person was found.
+- name and age: the missing person (for Blue or Yellow Alerts, the suspect).
+- description: physical description and clothing in one short line. condition: medical or cognitive condition.
+- last_seen: place (town, road). last_seen_time: when, as written.
+- vehicle: year, color, make, model. plate: license plate with state. direction: direction of travel or possible destination.
+- suspect: who the child may be with, with description (AMBER only).
+- agency: police agency handling it. phone: number to call. county: Maryland county where last seen.
+- Leave a key as "" when the item does not say. Use only facts written in the item. Never guess."""
 
 
 def _gnews(q: str) -> str:
@@ -115,10 +141,15 @@ class StateAlerts:
                         ts = time.time()
                     desc = " ".join(_re.sub(r"<[^>]+>", " ", it.findtext("description") or "").split())
                     items.append((ts, link, f"{(it.findtext('title') or '').strip()}. {desc}"[:1500]))
-        for ts, link, text in sorted(items):                      # oldest first, so "found" wins
+        import asyncio
+        fresh = [x for x in sorted(items) if time.time() - x[0] <= KEEP_HOURS * 3600]
+        for ts, link, text in fresh[-30:]:                   # oldest first, so "found" wins; 30 per check
             self.seen.add(link)
-            if time.time() - ts <= KEEP_HOURS * 3600:
-                await self.ingest(text, ts)
+            await self.ingest(text, ts)
+            await asyncio.sleep(2)                           # stay well inside the AI service's rate limit
+        for ts, link, text in items:
+            if time.time() - ts > KEEP_HOURS * 3600:
+                self.seen.add(link)
 
     def ready(self) -> bool:
         return self.extractor is not None and bool(getattr(self.extractor, "client", None))
@@ -154,7 +185,9 @@ class StateAlerts:
         cutoff = time.time() - KEEP_HOURS * 3600
         for k in [k for k, a in self.alerts.items() if a["last_report"] < cutoff]:
             self.alerts.pop(k)
+        shore = [a for a in self.alerts.values()
+                 if on_shore(" ".join(str(a.get(k) or "") for k in ("last_seen", "direction", "agency")), a.get("county", ""))]
         return [{"kind": a["kind"], "title": f"{a['kind'].upper()} ALERT", "text": compose(a),
                  "name": a.get("name", ""), "plate": a.get("plate", ""), "ends": None,
                  "details": {k: v for k, v in a.items() if k not in ("is_alert", "status")}}
-                for a in sorted(self.alerts.values(), key=lambda a: -a["last_report"])]
+                for a in sorted(shore, key=lambda a: -a["last_report"])]

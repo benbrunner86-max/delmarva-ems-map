@@ -148,6 +148,15 @@ class Extractor:
                         self.groq_models.pop(0)
                         self.groq_model = self.groq_models[0]
                         continue
+                    if r.status_code == 400 and "json" in r.text.lower():
+                        # the model's answer wasn't valid JSON; Groq includes it as "failed_generation"
+                        try:
+                            failed = r.json().get("error", {}).get("failed_generation") or ""
+                        except Exception:
+                            failed = ""
+                        if "{" in failed:
+                            return failed
+                        log.warning("Groq JSON error: %s", r.text[:300])
                     r.raise_for_status()
                     return r.json()["choices"][0]["message"]["content"]
         resp = await asyncio.to_thread(

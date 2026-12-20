@@ -33,7 +33,8 @@ header h1 span{color:var(--sky)}
 </style>
 <header>
   <h1>Delmarva <span>EMS</span></h1>
-  <div class="stat"><span class="num" id="count">0</span> active calls</div>
+  <div class="stat"><span class="num" id="count">0</span> calls in 24 hrs</div>
+  <div class="stat"><span class="num" id="activeCount">0</span> active</div>
   <div class="stat" id="rotateInfo">Overview</div>
   <div id="mode"><i></i><span id="modeText">Connecting…</span></div>
   <div id="clock"></div>
@@ -47,6 +48,10 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 320px;min-height:0}
 #mapwrap{position:relative;min-height:0}
 aside{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
 aside h2{font-size:15px;font-weight:600;margin:0;padding:14px 16px 8px;color:var(--dim)}
+aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
+#list .st{font-size:11px;font-weight:600;margin-left:6px;color:var(--dim)}
+#list .st.live{color:var(--ok)}
+#list button.cleared b{color:var(--dim)}
 #list{list-style:none;margin:0;padding:0 8px 8px;overflow-y:auto;flex:1}
 #list li{margin:0}
 #list button{display:block;width:100%;text-align:left;background:none;border:0;border-left:3px solid transparent;border-radius:6px;padding:10px 10px 10px 12px;min-height:44px}
@@ -82,6 +87,7 @@ aside h2{font-size:15px;font-weight:600;margin:0;padding:14px 16px 8px;color:var
 .pin.focus{animation:pulse 1.6s ease-out infinite}
 .pin.traffic{background:transparent;border:3px dashed currentColor;box-shadow:0 0 12px currentColor}
 .pin.done{opacity:.55;box-shadow:0 0 0 2px currentColor}
+.pin.cleared{opacity:.4;width:16px;height:16px;margin:3px;box-shadow:0 0 0 2px currentColor}
 @keyframes pulse{0%{box-shadow:0 0 0 2px currentColor,0 0 0 0 currentColor}100%{box-shadow:0 0 0 2px currentColor,0 0 0 22px transparent}}
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#0f2134;color:var(--ink);border:1px solid var(--line);box-shadow:0 8px 30px #0008}
 .leaflet-popup-content{margin:10px 12px;font-size:12.5px;line-height:1.35;min-width:190px;max-height:min(34vh,230px);overflow-y:auto;overscroll-behavior:contain}
@@ -113,18 +119,9 @@ aside h2{font-size:15px;font-weight:600;margin:0;padding:14px 16px 8px;color:var
 <main>
   <div id="mapwrap"><div id="map" style="position:absolute;inset:0"></div><div id="progress"></div></div>
   <aside>
-    <div class="tabs" role="tablist">
-      <button role="tab" id="tabNow" aria-selected="true">Active calls</button>
-      <button role="tab" id="tabDay" aria-selected="false">Last 24 hours</button>
-    </div>
-    <div id="nowPane">
-      <ul id="list"></ul>
-      <div class="empty" id="emptyMsg">No active calls. Showing all of Delmarva.</div>
-    </div>
-    <div id="dayPane" hidden>
-      <div class="daysum" id="daySum">Loading…</div>
-      <ul id="hist"></ul>
-    </div>
+    <h2>Calls in the last 24 hours <small id="newestNote">newest first</small></h2>
+    <ul id="list"></ul>
+    <div class="empty" id="emptyMsg">No calls in the last 24 hours. Showing all of Delmarva.</div>
     <div id="demo">
       <p>Demo mode: sample calls, not real dispatch traffic.</p>
       <div>
@@ -442,7 +439,8 @@ let focusId = null, rotateTimer = null, nextSwitchAt = 0, curSecs = -1;
 let ring = null;
 
 function pinClass(i, focus) {
-  return 'pin' + (i.phase === 'traffic' ? ' traffic' : '') + (i.phase === 'under_control' ? ' done' : '') + (focus ? ' focus' : '');
+  return 'pin' + (i.phase === 'traffic' ? ' traffic' : '') + (i.phase === 'under_control' ? ' done' : '')
+    + (i.phase === 'cleared' ? ' cleared' : '') + (focus ? ' focus' : '');
 }
 // fires: street name; crashes: cross streets + nearby landmark; medical: town only
 function locLine(i) {
@@ -463,7 +461,8 @@ function alsoHtml(i) {
 }
 const srcTag = i => '';
 function popupHtml(i) {
-  const status = i.phase === 'under_control' ? '<span class="tag">Under control</span>'
+  const status = i.phase === 'cleared' ? `<span class="tag">${i.status === 'Ended' ? 'Ended' : 'Cleared'} ${esc(i.cleared_local || '')}</span>`
+               : i.phase === 'under_control' ? '<span class="tag">Under control</span>'
                : i.phase === 'traffic' ? `<span class="tag tr">${esc(i.traffic_note || 'Clearing the roadway')}</span>` : '';
   const title = i.phase === 'traffic' ? i.label : i.nature;
   return `<h3>${esc(title)}${i.phase === 'traffic' ? '' : alarmTag(i)}${srcTag(i)}</h3>
@@ -492,60 +491,14 @@ function render() {
     m.setPopupContent(popupHtml(i));
   }
   document.getElementById('count').textContent = incidents.length;
+  document.getElementById('activeCount').textContent = incidents.filter(i => i.phase !== 'cleared').length;
   document.getElementById('emptyMsg').style.display = incidents.length ? 'none' : 'block';
-  document.getElementById('list').innerHTML = incidents.map(i => `<li><button data-id="${esc(i.id)}" class="${i.id === focusId ? 'on' : ''}">
-      <b>${esc(i.phase === 'traffic' ? i.label : i.nature)}${i.phase === 'traffic' ? '' : alarmTag(i)}${srcTag(i)}</b>
-      <small>${listLoc(i) ? esc(listLoc(i)) + ' · ' : ''}${esc(i.town)}, ${esc(i.county)} · ${esc(i.first_called_local)}${i.phase === 'under_control' ? ' · under control' : ''}</small></button></li>`).join('');
+  const stTag = i => i.phase === 'cleared' ? `<span class="st">${i.status === 'Ended' ? 'Ended' : 'Cleared'} ${esc(i.cleared_local || '')}</span>`
+    : i.phase === 'under_control' ? '<span class="st">Under control</span>' : '<span class="st live">Active</span>';
+  document.getElementById('list').innerHTML = incidents.map(i => `<li><button data-id="${esc(i.id)}" class="${i.id === focusId ? 'on' : ''}${i.phase === 'cleared' ? ' cleared' : ''}">
+      <b>${esc(i.phase === 'traffic' ? i.label : i.nature)}${i.phase === 'traffic' ? '' : alarmTag(i)}${srcTag(i)}${stTag(i)}</b>
+      <small>${esc(i.first_called_local)} · ${esc(i.town)}, ${esc(i.county)}${listLoc(i) ? ' · ' + esc(listLoc(i)) : ''}</small></button></li>`).join('');
 }
-
-// ---- last 24 hours ----
-let dayTimer = null, dayRows = [], dayPopup = null;
-function showTab(day) {
-  document.getElementById('tabNow').setAttribute('aria-selected', String(!day));
-  document.getElementById('tabDay').setAttribute('aria-selected', String(day));
-  document.getElementById('nowPane').hidden = day;
-  document.getElementById('dayPane').hidden = !day;
-  clearInterval(dayTimer);
-  if (day) { loadDay(); dayTimer = setInterval(loadDay, 60000); }
-}
-async function loadDay() {
-  try {
-    const r = await fetch('history', {cache:'no-store'});
-    if (!r.ok) throw new Error(r.status);
-    dayRows = await r.json();
-  } catch (e) {          // demo page: no server, so list what is on the map now
-    dayRows = incidents.map(i => Object.assign({}, i, {status: i.phase === 'under_control' ? 'Under control' : 'Active'}));
-  }
-  const live = dayRows.filter(r => !r.cleared_at).length;
-  document.getElementById('daySum').textContent =
-    `${dayRows.length} incident${dayRows.length === 1 ? '' : 's'} in the last 24 hours · ${live} still open`;
-  document.getElementById('hist').innerHTML = dayRows.map((r, n) => {
-    const color = COLORS[r.category] || COLORS.other;
-    const where = [r.business, r.cross_streets || r.street_name || r.landmark].filter(Boolean).join(' · ');
-    const st = r.cleared_at ? `${r.status === 'Ended' ? 'Ended' : 'Cleared'} ${esc(r.cleared_local || '')}` : esc(r.status || 'Active');
-    return `<li><button data-n="${n}" style="--c:${color}">
-      <b>${esc(r.nature)}${r.alarm > 1 ? ` (${r.alarm} alarms)` : ''}<span class="st${r.cleared_at ? '' : ' live'}">${st}</span></b>
-      <small>${esc(r.first_called_local)} · ${esc(r.town)}, ${esc(r.county)}${where ? ' · ' + esc(where) : ''}</small>
-      ${r.details ? `<small>${esc(r.details)}</small>` : ''}</button></li>`;
-  }).join('') || '<li class="empty">No incidents in the last 24 hours.</li>';
-}
-document.getElementById('tabNow').onclick = () => showTab(false);
-document.getElementById('tabDay').onclick = () => showTab(true);
-document.getElementById('hist').addEventListener('click', e => {
-  const b = e.target.closest('button[data-n]');
-  if (!b) return;
-  const r = dayRows[+b.dataset.n];
-  if (!r) return;
-  if (incidents.some(i => i.id === r.id)) return focus(r.id, true);
-  clearTimeout(rotateTimer);                       // look at a past call; rotation resumes in 1 minute
-  rotateTimer = setTimeout(() => incidents.length ? focus(incidents[0].id, true) : overview(), 60000);
-  map.flyTo([r.lat, r.lon], 13, {duration:1.2});
-  if (dayPopup) map.closePopup(dayPopup);
-  dayPopup = L.popup({maxWidth:260, autoPanPaddingTopLeft:[10,60]}).setLatLng([r.lat, r.lon])
-    .setContent(popupHtml(Object.assign({}, r, {phase: 'active'})) +
-      `<span class="tag">${r.cleared_at ? (r.status === 'Ended' ? 'Ended' : 'Cleared') + ' ' + esc(r.cleared_local || '') : esc(r.status || 'Active')}</span>`);
-  setTimeout(() => dayPopup.openOn(map), 1000);
-});
 
 function interval(n) {
   if (n <= 1) return 0;
@@ -578,13 +531,24 @@ function overview() {
   schedule();
 }
 
+// time on each call: the usual rate for this many calls, longer for recent calls, shorter for old ones
+function dwell(i, n) {
+  const base = interval(n);
+  if (!base || !i) return base;
+  const ageH = (Date.now() / 1000 - (i.first_called || 0)) / 3600;
+  const w = i.phase !== 'cleared' && i.phase !== 'under_control' ? 1.5   // still active
+          : ageH < 1 ? 1.5 : ageH < 3 ? 1.2 : ageH < 6 ? 1 : ageH < 12 ? 0.7 : 0.5;
+  return Math.max(10, Math.round(base * w));
+}
+
 function schedule() {
   clearTimeout(rotateTimer);
-  const secs = curSecs = interval(incidents.length);
+  const cur = incidents.find(i => i.id === focusId);
+  const secs = curSecs = cur ? dwell(cur, incidents.length) : interval(incidents.length);
   const info = document.getElementById('rotateInfo');
   if (!incidents.length) { info.textContent = 'Overview'; nextSwitchAt = 0; return; }
   if (!secs) { info.textContent = 'Holding on 1 call'; nextSwitchAt = 0; return; }
-  info.textContent = `Switching every ${secs}s`;
+  info.textContent = `Next call in ${secs}s`;
   nextSwitchAt = Date.now() + secs * 1000;
   rotateTimer = setTimeout(() => {
     const idx = incidents.findIndex(i => i.id === focusId);
@@ -595,12 +559,14 @@ function schedule() {
 
 function apply(snapshot, newFocus) {
   const hadFocus = focusId;
-  incidents = snapshot;
+  const cutoff = Date.now() / 1000 - 24 * 3600;     // calls of the last 24 hours, newest first
+  incidents = snapshot.filter(i => i.phase !== 'cleared' || (i.cleared_at || 0) >= cutoff || (i.first_called || 0) >= cutoff)
+                      .sort((a, b) => (b.first_called || 0) - (a.first_called || 0));
   if (newFocus && incidents.some(i => i.id === newFocus)) return focus(newFocus, true);   // new call: zoom right away
   if (!incidents.length) return hadFocus ? overview() : (render(), schedule());
   if (!incidents.some(i => i.id === focusId)) return focus(incidents[0].id, true);       // focused call cleared
   render();
-  if (interval(incidents.length) !== curSecs) schedule();   // count crossed a threshold
+  if (dwell(incidents.find(i => i.id === focusId), incidents.length) !== curSecs) schedule();
   markers.get(focusId)?.setPopupContent(popupHtml(incidents.find(i => i.id === focusId)));
 }
 
@@ -613,7 +579,7 @@ document.getElementById('list').addEventListener('click', e => {
 setInterval(() => {
   document.getElementById('clock').textContent = new Date().toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', second:'2-digit', timeZone:'America/New_York'});
   const p = document.getElementById('progress');
-  const secs = interval(incidents.length);
+  const secs = curSecs;
   p.style.width = nextSwitchAt && secs ? (100 * (1 - (nextSwitchAt - Date.now()) / (secs * 1000))) + '%' : '0';
 }, 1000);
 
