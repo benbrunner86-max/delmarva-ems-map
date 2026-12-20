@@ -13,3 +13,11 @@ List each track's credit in `credits.json`, keyed by file name, for example:
                            "license": "CC BY 4.0"}}
 
 The credit text YouTube Studio gives you for a track can be pasted as `"credit"` instead.
+
+## Tracks in this folder
+
+From the YouTube Audio Library, Creative Commons Attribution 4.0
+(https://creativecommons.org/licenses/by/4.0/), unmodified:
+
+- "Jazz Tranquilo com Piano para Relaxar" and "Piano Classico para Dormir" by Musica Instrumental Bonita
+- "Melancholic jazz with piano in the background" and "Romantic with piano to relax" by Musics For everyday
