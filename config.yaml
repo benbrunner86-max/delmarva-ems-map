@@ -74,8 +74,6 @@ feeds:
     max_age_minutes: 120
     feeds:
       - {name: "WBOC", url: "https://www.wboc.com/search/?f=rss&t=article&c=news/local&l=50&s=start_time&sd=desc"}
-      - {name: "WMDT 47 ABC", url: "https://www.wmdt.com/feed/"}
-      - {name: "Star Democrat", url: "https://www.stardem.com/search/?f=rss&t=article&c=news&l=50&s=start_time&sd=desc"}
       - {name: "Salisbury News", url: "https://sbynews.com/feed"}
 
   # Facebook — public posts from the Pages you list. Needs a Meta developer app approved for

@@ -123,7 +123,9 @@ class Extractor:
             except ImportError:
                 log.warning("anthropic package not installed; using keyword reader")
         self.groq_key = None if self.client else os.environ.get("GROQ_API_KEY")
-        self.groq_model = (cfg or {}).get("groq_model", "llama-3.1-8b-instant")
+        gm = (cfg or {}).get("groq_model")
+        self.groq_models = [gm] if gm else ["openai/gpt-oss-20b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+        self.groq_model = self.groq_models[0]
         if self.groq_key:
             log.info("Reading calls with Groq (%s, free tier)", self.groq_model)
             self.client = "groq"
@@ -134,14 +136,20 @@ class Extractor:
         if self.client == "groq":
             import httpx
             async with httpx.AsyncClient(timeout=30) as c:
-                r = await c.post("https://api.groq.com/openai/v1/chat/completions",
-                                 headers={"Authorization": f"Bearer {self.groq_key}"},
-                                 json={"model": self.groq_model, "temperature": 0, "max_tokens": 400,
-                                       "response_format": {"type": "json_object"},
-                                       "messages": [{"role": "system", "content": system},
-                                                    {"role": "user", "content": prompt}]})
-            r.raise_for_status()
-            return r.json()["choices"][0]["message"]["content"]
+                while True:
+                    r = await c.post("https://api.groq.com/openai/v1/chat/completions",
+                                     headers={"Authorization": f"Bearer {self.groq_key}"},
+                                     json={"model": self.groq_model, "temperature": 0, "max_tokens": 800,
+                                           "response_format": {"type": "json_object"},
+                                           "messages": [{"role": "system", "content": system},
+                                                        {"role": "user", "content": prompt}]})
+                    if r.status_code in (400, 404) and "model" in r.text.lower() and len(self.groq_models) > 1:
+                        log.warning("Groq model %s unavailable; trying the next one", self.groq_model)
+                        self.groq_models.pop(0)
+                        self.groq_model = self.groq_models[0]
+                        continue
+                    r.raise_for_status()
+                    return r.json()["choices"][0]["message"]["content"]
         resp = await asyncio.to_thread(
             self.client.messages.create, model=self.model, max_tokens=400,
             system=system, messages=[{"role": "user", "content": prompt}])

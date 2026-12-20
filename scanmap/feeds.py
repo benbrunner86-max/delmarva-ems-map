@@ -111,6 +111,10 @@ class ChartFeed(_Poller):
             county = str(low.get("county") or "")
             if county.lower().replace(" county", "") not in self.counties and not _county(county):
                 continue
+            etype = low.get("type")
+            desc_l = str(low.get("description") or "").lower()
+            if (etype is not None and etype != 2) or "action event" in desc_l or "safety message" in desc_l:
+                continue          # only traffic incidents (crashes, debris, disabled vehicles blocking lanes)
             key = f"chart:{low.get('id') or low.get('objectid') or low.get('incidentid')}"
             desc = " ".join(str(low.get(k) or "") for k in ("incidenttype", "description", "name", "routename")).strip()
             r = Report("CHART", "MD CHART", desc, url="https://chart.maryland.gov/Incidents/GetIncidents",
@@ -207,8 +211,6 @@ INCIDENT_WORDS = ("fire", "blaze", "crash", "collision", "accident", "rollover",
 
 DEFAULT_NEWS = [
     {"name": "WBOC", "url": "https://www.wboc.com/search/?f=rss&t=article&c=news/local&l=50&s=start_time&sd=desc"},
-    {"name": "WMDT 47 ABC", "url": "https://www.wmdt.com/feed/"},
-    {"name": "Star Democrat", "url": "https://www.stardem.com/search/?f=rss&t=article&c=news&l=50&s=start_time&sd=desc"},
     {"name": "Salisbury News", "url": "https://sbynews.com/feed"},
 ]
 
@@ -278,7 +280,7 @@ class CallsPageFeed(_Poller):
     street, city, county and crossroad. Keeps Fire/EMS/crash calls in the covered counties."""
     every = 120
 
-    def __init__(self, name: str, url: str, max_age_minutes: int = 180):
+    def __init__(self, name: str, url: str, max_age_minutes: int = 90):
         super().__init__()
         self.name, self.url, self.max_age = name, url, max_age_minutes * 60
         self.last_text: dict[str, str] = {}
@@ -341,7 +343,7 @@ def build_feeds(cfg: dict) -> list:
     if calls is None:                       # older config files: use the default page
         calls = [{"name": "Eastern Shore Undercover", "url": "https://www.easternshoreundercover.com/news-feed.htm"}]
     for cp in calls:
-        out.append(CallsPageFeed(cp["name"], cp["url"], cp.get("max_age_minutes", 180)))
+        out.append(CallsPageFeed(cp["name"], cp["url"], cp.get("max_age_minutes", 90)))
     rss = feeds_cfg.get("news") or {}        # older config files have no news section: use defaults
     if rss.get("enabled", True):
         out.append(RssFeed(rss.get("feeds") or DEFAULT_NEWS, rss.get("max_age_minutes", 120)))

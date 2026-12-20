@@ -143,7 +143,7 @@ async def handle_call(rep: Report, board: IncidentBoard, geocoder: Geocoder):
     inc = Incident(county=loc["county"] or rep.county, town=f.get("city") or loc["town"] or rep.county,
                    nature=nature, category=cat, details=text[:160], street=street,
                    lat=loc["lat"], lon=loc["lon"], precision=loc["precision"], first_called=rep.posted_at,
-                   source="Calls", chart_key=rep.key)
+                   source="Calls", chart_key=rep.key, last_heard=rep.posted_at)
     inc.cross_streets = (f"{street} at {cross}" if cross else street) if cat == "crash" else ""
     inc.landmark = f"near {f['landmark']}" if f.get("landmark") and cat == "crash" else ""
     inc.business = f.get("landmark", "") if cat != "crash" else ""
