@@ -165,6 +165,55 @@ class FacebookPagesFeed(_Poller):
         return out
 
 
+# --------------------------------------------------------------------- X
+class XAccountsFeed(_Poller):
+    """New posts from public X accounts through the official X API (pay-per-use: billed per post
+    returned, so asking only for posts newer than the last one seen keeps the cost to pennies)."""
+    every = 180
+    API = "https://api.x.com/2"
+
+    def __init__(self, token: str, accounts: list[dict]):
+        super().__init__()
+        self.token, self.accounts = token, accounts
+        self.ids: dict[str, str] = {}
+        self.since: dict[str, str] = {}
+
+    async def fetch(self) -> list[Report]:
+        out = []
+        async with httpx.AsyncClient(timeout=20, headers={"Authorization": f"Bearer {self.token}"}) as c:
+            for a in self.accounts:
+                user = a["username"].lstrip("@")
+                if user not in self.ids:
+                    r = await c.get(f"{self.API}/users/by/username/{user}")
+                    r.raise_for_status()
+                    self.ids[user] = r.json()["data"]["id"]
+                params = {"exclude": "retweets,replies", "tweet.fields": "created_at"}
+                if user in self.since:
+                    params.update(since_id=self.since[user], max_results=100)
+                else:
+                    params["max_results"] = 5          # first run: just learn where "now" is
+                r = await c.get(f"{self.API}/users/{self.ids[user]}/tweets", params=params)
+                if r.status_code == 429:
+                    break
+                r.raise_for_status()
+                body = r.json()
+                posts = body.get("data") or []
+                newest = (body.get("meta") or {}).get("newest_id")
+                first = user not in self.since
+                if newest:
+                    self.since[user] = newest
+                elif first:
+                    self.since[user] = "0" if not posts else posts[0]["id"]
+                if first:
+                    continue                           # don't replay old posts at startup
+                for p in posts:
+                    out.append(Report("X", a.get("name") or user, p.get("text", ""),
+                                      url=f"https://x.com/{user}/status/{p['id']}", county=a.get("county", ""),
+                                      posted_at=_ts(p.get("created_at")), key=f"x:{p['id']}"))
+                await asyncio.sleep(1)
+        return out
+
+
 # ---------------------------------------------------------------- Nextdoor
 class NextdoorFeed(_Poller):
     """Endpoint paths follow developer.nextdoor.com; confirm them in the docs
@@ -458,6 +507,12 @@ def build_feeds(cfg: dict) -> list:
     rss = feeds_cfg.get("news") or {}        # older config files have no news section: use defaults
     if rss.get("enabled", True):
         out.append(RssFeed(rss.get("feeds") or DEFAULT_NEWS, rss.get("max_age_minutes", 120)))
+    import os
+    xc = feeds_cfg.get("x") or {}
+    x_token = os.environ.get("X_BEARER_TOKEN") or xc.get("bearer_token", "")
+    x_accounts = xc.get("accounts") or [{"username": "shorenewsbeacon", "name": "Shore News Beacon"}]
+    if x_token and xc.get("enabled", True):
+        out.append(XAccountsFeed(x_token, x_accounts))
     nd = feeds_cfg.get("nextdoor", {})
     if nd.get("enabled") and nd.get("access_token"):
         out.append(NextdoorFeed(nd["access_token"], nd.get("base_url", ""), nd.get("areas", []),

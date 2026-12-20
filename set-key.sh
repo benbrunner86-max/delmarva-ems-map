@@ -11,11 +11,12 @@ echo "  2) Groq key                  (console.groq.com/keys)"
 echo "  3) TomTom traffic key        (developer.tomtom.com)"
 echo "  4) Anthropic key             (console.anthropic.com)"
 echo "  5) Audio source              (demo / none / openmhz / broadcastify / trunk_recorder)"
+echo "  6) X (Twitter) Bearer Token (console.x.com)"
 read -r -p "Number: " n
 case "$n" in
   1) NAME=CARTO_API_KEY ;; 2) NAME=GROQ_API_KEY ;; 3) NAME=TOMTOM_API_KEY ;; 4) NAME=ANTHROPIC_API_KEY ;;
-  5) NAME=SOURCE ;;
-  *) echo "Pick 1-5."; exit 1 ;;
+  5) NAME=SOURCE ;; 6) NAME=X_BEARER_TOKEN ;;
+  *) echo "Pick 1-6."; exit 1 ;;
 esac
 if [[ $NAME == SOURCE ]]; then
   read -r -p "Source (demo / none / openmhz / broadcastify / trunk_recorder): " VAL

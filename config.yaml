@@ -106,6 +106,12 @@ feeds:
       # - {id: "...", name: "Wicomico County Dept. of Emergency Services", county: "Wicomico"}
       # - {id: "...", name: "Queen Anne's County Dept. of Emergency Services", county: "Queen Anne's"}
 
+  # X (Twitter) accounts, read through the official X API. Needs an X developer app with
+  # pay-per-use credits (console.x.com); paste its Bearer Token with: sudo bash set-key.sh -> 6.
+  x:
+    accounts:
+      - {username: shorenewsbeacon, name: "Shore News Beacon"}
+
   # Nextdoor — apply at developer.nextdoor.com for the Public Agency Feed API
   # (and the Search API if you want public resident posts too).
   nextdoor:
