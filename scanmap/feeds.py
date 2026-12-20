@@ -22,6 +22,8 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
+import re
+
 import httpx
 
 from .places import COUNTIES
@@ -43,6 +45,7 @@ class Report:
     key: str = ""            # unique id so a post is only handled once
     lanes: str = ""          # CHART lane status
     closed: bool = False     # CHART: event closed
+    fields: dict | None = None   # structured call data (call-for-service pages)
 
 
 def _ts(v) -> float:
@@ -73,10 +76,10 @@ class _Poller:
             try:
                 for r in await self.fetch():
                     # CHART only returns changes (opened, lanes changed, closed); social posts dedupe here
-                    if r.source != "CHART" and r.key in self.seen:
+                    if r.source not in ("CHART", "Calls") and r.key in self.seen:
                         continue
                     self.seen.add(r.key)
-                    if first and r.source != "CHART":
+                    if first and r.source not in ("CHART", "Calls"):
                         continue   # don't replay old social posts at startup
                     await queue.put(r)
             except Exception as e:
@@ -255,6 +258,75 @@ class RssFeed(_Poller):
         return out
 
 
+# ---------------------------------------------------- Calls-for-service web page
+EMS_FIRE_WORDS = ("fire", "ems", "medic", "ambulance", "rescue", "crash", "collision", "cardiac", "breathing",
+                  "unconscious", "fall", "injur", "overdose", "seizure", "stroke", "chest pain", "medical",
+                  "smoke", "alarm", "hazmat", "gas", "drown", "water rescue", "extrication", "sick", "faint",
+                  "syncop", "bleeding", "diabetic", "allergic", "burn", "electrocut", "wires down", "tree down")
+_ESU_DT = re.compile(r"(\d{1,2}/\d{1,2}/\d{4})\s*-?\s*(\d{1,2}:\d{2}\s*[ap]m)", re.I)
+
+
+def _strip(markup: str) -> str:
+    import html as _html
+    markup = re.sub(r"<br\s*/?>", "\n", markup, flags=re.I)
+    text = _html.unescape(re.sub(r"<[^>]+>", " ", markup)).replace("\xa0", " ")
+    return re.sub(r"[ \t]+", " ", text).strip()
+
+
+class CallsPageFeed(_Poller):
+    """Reads a public 'daily calls for service' page whose cards list the call type, time,
+    street, city, county and crossroad. Keeps Fire/EMS/crash calls in the covered counties."""
+    every = 120
+
+    def __init__(self, name: str, url: str, max_age_minutes: int = 180):
+        super().__init__()
+        self.name, self.url, self.max_age = name, url, max_age_minutes * 60
+        self.last_text: dict[str, str] = {}
+
+    async def fetch(self) -> list[Report]:
+        from zoneinfo import ZoneInfo
+        from datetime import datetime
+        async with httpx.AsyncClient(timeout=20, follow_redirects=True,
+                                     headers={"User-Agent": "DelmarvaEMSMap/1.0 (private dashboard)"}) as c:
+            page = (await c.get(self.url)).text
+        out = []
+        for card in page.split('class="card ')[1:]:
+            h5 = re.search(r"<h5>(.*?)</h5>", card, re.S)
+            if not h5:
+                continue
+            title = " ".join(_strip(h5.group(1)).split())
+            m = _ESU_DT.search(title)
+            if not m:
+                continue
+            nature = title[:m.start()].strip(" -")
+            try:
+                ts = datetime.strptime(f"{m.group(1)} {m.group(2).upper().replace(' ', '')}", "%m/%d/%Y %I:%M%p") \
+                    .replace(tzinfo=ZoneInfo("America/New_York")).timestamp()
+            except ValueError:
+                continue
+            if time.time() - ts > self.max_age:
+                continue
+            body = card.split("news-text", 1)[-1].split('class="ad-box"', 1)[0]
+            body = body.split(">", 1)[-1].rsplit("<div", 1)[0]
+            body = re.sub(r'<div class="type-text.*?</div>', " ", body, flags=re.S)   # "Crash Alert" label
+            fields = {k.strip().lower(): _strip(v) for k, v in
+                      re.findall(r"<strong>\s*([A-Za-z ]+?)\s*</strong>\s*:\s*(.*?)(?:<br|</p)", body, re.S)}
+            county = fields.get("county", "").replace(" County", "").strip()
+            if county not in COUNTIES:
+                continue
+            text = _strip(re.sub(r"<strong>\s*[A-Za-z ]+\s*</strong>\s*:[^<]*(?:<br\s*/?>)?", " ", body))
+            text = " ".join(text.split())
+            if not any(w in (nature + " " + text).lower() for w in EMS_FIRE_WORDS):
+                continue                                    # police-only calls are skipped
+            key = f"calls:{nature}|{m.group(0)}|{fields.get('street', '')}"
+            if self.last_text.get(key) == text:
+                continue                                    # nothing new on this call
+            self.last_text[key] = text
+            fields.update(nature=nature, county=county, text=text)
+            out.append(Report("Calls", self.name, text, county=county, posted_at=ts, key=key, fields=fields))
+        return out
+
+
 def build_feeds(cfg: dict) -> list:
     feeds_cfg = cfg.get("feeds", {}) or {}
     counties = COUNTIES
@@ -265,6 +337,11 @@ def build_feeds(cfg: dict) -> list:
     fb = feeds_cfg.get("facebook", {})
     if fb.get("enabled") and fb.get("access_token") and fb.get("pages"):
         out.append(FacebookPagesFeed(fb["access_token"], fb["pages"]))
+    calls = feeds_cfg.get("calls_pages")
+    if calls is None:                       # older config files: use the default page
+        calls = [{"name": "Eastern Shore Undercover", "url": "https://www.easternshoreundercover.com/news-feed.htm"}]
+    for cp in calls:
+        out.append(CallsPageFeed(cp["name"], cp["url"], cp.get("max_age_minutes", 180)))
     rss = feeds_cfg.get("news") or {}        # older config files have no news section: use defaults
     if rss.get("enabled", True):
         out.append(RssFeed(rss.get("feeds") or DEFAULT_NEWS, rss.get("max_age_minutes", 120)))

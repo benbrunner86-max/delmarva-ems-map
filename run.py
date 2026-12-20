@@ -111,7 +111,53 @@ async def main(demo: bool):
             log.exception("Failed handling a transmission")
 
 
+UNDER_CONTROL = ("under control", "knocked down", "back in service", "in service", "cleared the scene",
+                 "units are clearing", "cancelled", "canceled", "transported", "no injuries", "all clear")
+
+
+def _category(text: str) -> str:
+    t = text.lower()
+    if any(w in t for w in ("crash", "collision", "rollover", "vehicle", "mva", "pedestrian struck")):
+        return "crash"
+    if any(w in t for w in ("fire", "smoke", "burn", "alarm")):
+        return "fire"
+    if any(w in t for w in ("wires", "tree down", "hazmat", "gas leak", "water rescue")):
+        return "other"
+    return "medical"
+
+
+async def handle_call(rep: Report, board: IncidentBoard, geocoder: Geocoder):
+    f = rep.fields or {}
+    existing = next((i for i in board.items.values() if i.chart_key == rep.key), None)
+    text = f.get("text", "")
+    under = any(w in text.lower() for w in UNDER_CONTROL)
+    if existing:
+        info = {"details": text[:160], "status": "under_control" if under else "active",
+                "traffic_impact": existing.category == "crash" and any(w in text.lower() for w in ("lane", "road", "blocked", "closed", "tow"))}
+        return await board.update(existing.id, info, text)
+    street = f.get("street", "")
+    cross = f.get("crossroad", "")
+    loc = await geocoder.locate(f"{street} and {cross}" if cross else street, f.get("city", ""), rep.county)
+    nature = f.get("nature", "Call").title().replace("/", " / ")
+    cat = _category(nature + " " + text)
+    inc = Incident(county=loc["county"] or rep.county, town=f.get("city") or loc["town"] or rep.county,
+                   nature=nature, category=cat, details=text[:160], street=street,
+                   lat=loc["lat"], lon=loc["lon"], precision=loc["precision"], first_called=rep.posted_at,
+                   source="Calls", chart_key=rep.key)
+    inc.cross_streets = (f"{street} at {cross}" if cross else street) if cat == "crash" else ""
+    inc.landmark = f"near {f['landmark']}" if f.get("landmark") and cat == "crash" else ""
+    inc.business = f.get("landmark", "") if cat != "crash" else ""
+    if cat == "fire":
+        inc.alarm = 1
+    await board.add(inc, text)
+    if under:
+        await board.update(inc.id, {"status": "under_control"}, text)
+    log.info("  -> CALL %s in %s, %s (%s pin)", inc.nature, inc.town, inc.county, inc.precision)
+
+
 async def handle_report(rep: Report, board: IncidentBoard, extractor: Extractor, geocoder: Geocoder):
+    if rep.source == "Calls":
+        return await handle_call(rep, board, geocoder)
     if rep.source == "CHART" and board.by_chart(rep.key):
         inc = board.by_chart(rep.key)
         return await board.attach(inc.id, rep, rep.lanes)
