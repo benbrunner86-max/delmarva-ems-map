@@ -165,6 +165,9 @@ class DemoSource:
 def build_sources(cfg: dict, demo: bool):
     if demo or cfg.get("source") == "demo":
         return [DemoSource()]
+    if cfg.get("source") == "none":
+        log.info("No radio audio source: showing real CHART, news, weather and alerts only")
+        return []
     if cfg.get("source") == "trunk_recorder":
         tr = cfg.get("trunk_recorder", {})
         return [TrunkRecorderSource(tr.get("capture_dir", "./tr_captures"), tr.get("talkgroups", {}))]

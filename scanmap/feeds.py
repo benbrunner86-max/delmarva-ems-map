@@ -195,6 +195,66 @@ class NextdoorFeed(_Poller):
                       official=official, key=f"nd:{post.get('id') or hash(post.get('body'))}")
 
 
+# ------------------------------------------------------------------- News (RSS)
+INCIDENT_WORDS = ("fire", "blaze", "crash", "collision", "accident", "rollover", "overturned", "rescue",
+                  "ems", "ambulance", "medevac", "trooper", "road closed", "closure", "lanes blocked",
+                  "hazmat", "gas leak", "drown", "missing", "evacuat", "power outage", "downed wires",
+                  "tree down", "flooding", "injured", "killed", "fatal", "struck", "pedestrian")
+
+
+DEFAULT_NEWS = [
+    {"name": "WBOC", "url": "https://www.wboc.com/search/?f=rss&t=article&c=news/local&l=50&s=start_time&sd=desc"},
+    {"name": "WMDT 47 ABC", "url": "https://www.wmdt.com/feed/"},
+    {"name": "Star Democrat", "url": "https://www.stardem.com/search/?f=rss&t=article&c=news&l=50&s=start_time&sd=desc"},
+    {"name": "Salisbury News", "url": "https://sbynews.com/feed"},
+]
+
+
+class RssFeed(_Poller):
+    """Local news headlines. Only recent items that sound like an emergency are passed on;
+    the AI reader then attaches them to a call on the map or (if current) adds a pin."""
+    every = 300
+
+    def __init__(self, feeds: list[dict], max_age_minutes: int = 120):
+        super().__init__()
+        self.feeds, self.max_age = feeds, max_age_minutes * 60
+
+    async def fetch(self) -> list[Report]:
+        import datetime
+        import email.utils
+        import re as _re
+        import xml.etree.ElementTree as ET
+        out = []
+        async with httpx.AsyncClient(timeout=20, follow_redirects=True,
+                                     headers={"User-Agent": "DelmarvaEMSMap/1.0 (RSS reader)"}) as c:
+            for f in self.feeds:
+                try:
+                    root = ET.fromstring((await c.get(f["url"])).content)
+                except Exception as e:
+                    log.warning("RSS %s: %s", f.get("name"), e)
+                    continue
+                for item in root.iter("item"):
+                    title = (item.findtext("title") or "").strip()
+                    desc = _re.sub(r"<[^>]+>", " ", item.findtext("description") or "")
+                    desc = " ".join(desc.split())[:600]
+                    link = (item.findtext("link") or "").strip()
+                    try:
+                        dt = email.utils.parsedate_to_datetime(item.findtext("pubDate") or "")
+                        if dt.tzinfo is None:            # "-0000" dates are UTC
+                            dt = dt.replace(tzinfo=datetime.timezone.utc)
+                        ts = dt.timestamp()
+                    except Exception:
+                        ts = time.time()
+                    if time.time() - ts > self.max_age:
+                        continue
+                    text = f"{title}. {desc}"
+                    if not any(w in text.lower() for w in INCIDENT_WORDS):
+                        continue
+                    out.append(Report("News", f.get("name", "Local news"), text, url=link,
+                                      county=_county(text), posted_at=ts, key=f"rss:{link or title}"))
+        return out
+
+
 def build_feeds(cfg: dict) -> list:
     feeds_cfg = cfg.get("feeds", {}) or {}
     counties = COUNTIES
@@ -205,6 +265,9 @@ def build_feeds(cfg: dict) -> list:
     fb = feeds_cfg.get("facebook", {})
     if fb.get("enabled") and fb.get("access_token") and fb.get("pages"):
         out.append(FacebookPagesFeed(fb["access_token"], fb["pages"]))
+    rss = feeds_cfg.get("news") or {}        # older config files have no news section: use defaults
+    if rss.get("enabled", True):
+        out.append(RssFeed(rss.get("feeds") or DEFAULT_NEWS, rss.get("max_age_minutes", 120)))
     nd = feeds_cfg.get("nextdoor", {})
     if nd.get("enabled") and nd.get("access_token"):
         out.append(NextdoorFeed(nd["access_token"], nd.get("base_url", ""), nd.get("areas", []),

@@ -10,12 +10,19 @@ echo "  1) CARTO street map key      (carto.com/basemaps/apikey)"
 echo "  2) Groq key                  (console.groq.com/keys)"
 echo "  3) TomTom traffic key        (developer.tomtom.com)"
 echo "  4) Anthropic key             (console.anthropic.com)"
+echo "  5) Audio source              (demo / none / broadcastify / trunk_recorder)"
 read -r -p "Number: " n
 case "$n" in
   1) NAME=CARTO_API_KEY ;; 2) NAME=GROQ_API_KEY ;; 3) NAME=TOMTOM_API_KEY ;; 4) NAME=ANTHROPIC_API_KEY ;;
-  *) echo "Pick 1-4."; exit 1 ;;
+  5) NAME=SOURCE ;;
+  *) echo "Pick 1-5."; exit 1 ;;
 esac
-read -r -s -p "Paste the key (it won't show), then press Enter: " VAL; echo
+if [[ $NAME == SOURCE ]]; then
+  read -r -p "Source (demo / none / broadcastify / trunk_recorder): " VAL
+  case "$VAL" in demo|none|broadcastify|trunk_recorder) ;; *) echo "Not a valid source."; exit 1 ;; esac
+else
+  read -r -s -p "Paste the key (it won't show), then press Enter: " VAL; echo
+fi
 VAL=$(printf '%s' "$VAL" | tr -d '[:space:]')
 [[ -z "$VAL" ]] && { echo "No key entered; nothing changed."; exit 1; }
 if grep -q "^$NAME=" "$ENV_FILE"; then
