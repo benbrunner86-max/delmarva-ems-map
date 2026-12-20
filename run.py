@@ -33,6 +33,7 @@ async def main(demo: bool):
     cond = cfg.setdefault("conditions", {}) or {}
     cond["tomtom_api_key"] = os.environ.get("TOMTOM_API_KEY") or cond.get("tomtom_api_key", "")
     map_cfg["tomtom_api_key"] = cond["tomtom_api_key"]
+    map_cfg["carto_api_key"] = os.environ.get("CARTO_API_KEY") or cond.get("carto_api_key", "")
     srv = cfg.setdefault("server", {})
     srv["host"] = os.environ.get("SERVER_HOST") or srv.get("host", "0.0.0.0")
     srv["port"] = int(os.environ.get("SERVER_PORT") or srv.get("port", 8080))

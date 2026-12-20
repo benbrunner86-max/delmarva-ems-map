@@ -96,6 +96,7 @@ if [[ "${redo,,}" == y* ]]; then
   say "Optional keys (press Enter to skip any of them)"
   GROQ_API_KEY=$(ask_secret "Groq API key (free speech-to-text + call reading; console.groq.com): ")
   ANTHROPIC_API_KEY=$(ask_secret "Anthropic API key (optional, best call reading): ")
+  CARTO_API_KEY=$(ask_secret "CARTO basemap key (free street map; carto.com/basemaps/apikey): ")
   TOMTOM_API_KEY=$(ask_secret "TomTom API key (traffic on every road + street names): ")
   read -r -p "Your own domain for the map, e.g. map.example.com (Enter = free automatic address): " MAP_DOMAIN
   read -r -p "Audio source: demo / broadcastify / trunk_recorder [demo]: " SOURCE; SOURCE=${SOURCE:-demo}
@@ -113,6 +114,7 @@ WHISPER_DEVICE=cpu
 WHISPER_COMPUTE=int8
 GROQ_API_KEY=$GROQ_API_KEY
 ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY
+CARTO_API_KEY=$CARTO_API_KEY
 TOMTOM_API_KEY=$TOMTOM_API_KEY
 MAP_USER=$MAP_USER
 MAP_DOMAIN=$MAP_DOMAIN

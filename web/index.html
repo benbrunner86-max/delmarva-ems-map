@@ -177,9 +177,12 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const map = L.map('map', {zoomControl:true, attributionControl:true, zoomSnap:0.25});
 map.fitBounds(OVERVIEW);
 // Street tiles load when run from your own computer; county outlines always show.
-const tiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png', {
-  attribution:'&copy; OpenStreetMap contributors &copy; CARTO', subdomains:'abcd', maxZoom:18, opacity:.85
-}).addTo(map);
+// Street map tiles (CARTO). CARTO now needs a free key (carto.com/basemaps/apikey); without one the
+// tiles carry an "API KEY REQUIRED" watermark, so they're only loaded once a key is set.
+// Until then the map uses its own county outlines, highways and labels.
+const cartoUrl = (style, key) => `https://basemaps.cartocdn.com/rastertiles/${style}/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(key)}`;
+const tileOpts = {attribution:'&copy; OpenStreetMap contributors &copy; CARTO', maxZoom:20, opacity:.85};
+const tiles = L.tileLayer('', tileOpts);
 if (typeof COUNTIES !== 'undefined') {
   for (const c of COUNTIES) {
     const poly = L.polygon(c.r, {color:'#2d5a85', weight:c.c?1.6:1, fillColor:c.c?'#1d4268':'#16314d', fillOpacity:.55, interactive:false}).addTo(map);
@@ -225,8 +228,17 @@ if (typeof ROADS !== 'undefined') {
 }
 tiles.once('tileload', () => { map.removeLayer(roadLayer); map.removeLayer(roadLabels); });
 // street names from the tile service when zoomed in close (only when running on your computer)
-const streetNames = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png', {subdomains:'abcd', maxZoom:18, pane:'labelPane'});
-map.on('zoomend', () => { if (!cfg.tomtom_api_key && map.getZoom() >= 11) streetNames.addTo(map); else map.removeLayer(streetNames); });
+// zoomed in close: switch to the CARTO style that includes street names
+const streetNames = L.tileLayer('', tileOpts);
+streetNames.once('tileload', () => { map.removeLayer(roadLayer); map.removeLayer(roadLabels); });
+function useCarto(key) {
+  if (!key || cfg.tomtom_api_key) return;
+  tiles.setUrl(cartoUrl('dark_nolabels', key)).addTo(map).bringToBack();
+  streetNames.setUrl(cartoUrl('dark_all', key));
+  const swap = () => { if (map.getZoom() >= 11) { streetNames.addTo(map).bringToBack(); map.removeLayer(tiles); }
+                       else { tiles.addTo(map).bringToBack(); map.removeLayer(streetNames); } };
+  map.on('zoomend', swap); swap();
+}
 // With a TomTom key: their night street map (every road, street names, route-number shields)
 // and live traffic colors on every road, refreshed every 5 minutes.
 let ttFlow = null;
@@ -533,6 +545,7 @@ async function start() {
       if (r.ok && (r.headers.get('content-type') || '').includes('json')) {
         cfg = Object.assign(cfg, await r.json());
         useTomTom(cfg.tomtom_api_key);
+        useCarto(cfg.carto_api_key);
         const es = new EventSource('events');
         es.onmessage = ev => { const d = JSON.parse(ev.data); if (d.conditions) applyConditions(d.conditions); if (d.incidents) apply(d.incidents, d.focus); };
         es.onopen = () => { modeEl.className = ''; modeText.textContent = 'Live'; };
