@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 372 120" role="img" aria-label="Delmarva Incidents Now">
+  <rect width="372" height="120" rx="20" fill="#0b1726"/>
+  <g transform="translate(10 10)">
+    <path d="M40 6 L56 6 L58 16 L64 26 L74 37 L80 45 L79 58 L76 70 L70 82 L62 92 L56 97 L53 91 L47 81 L39 75 L28 71 L34 65 L22 60 L30 54 L20 48 L32 42 L26 34 L36 28 L33 18 L38 12 Z"
+          fill="#16314f" stroke="#4fb3e8" stroke-width="2.4" stroke-linejoin="round"/>
+    <circle cx="54" cy="50" r="17" fill="none" stroke="#ff5c3a" stroke-width="2" opacity=".35"/>
+    <circle cx="54" cy="50" r="10.5" fill="none" stroke="#ff5c3a" stroke-width="2.4" opacity=".7"/>
+    <circle cx="54" cy="50" r="5" fill="#ff5c3a"/>
+  </g>
+  <g font-family="Outfit, 'Segoe UI', Arial, sans-serif">
+    <text x="112" y="58" font-size="40" font-weight="700" fill="#e8f1fa" letter-spacing="-0.5">Delmarva</text>
+    <text x="112" y="96" font-size="32" font-weight="600" fill="#4fb3e8">Incidents</text>
+    <rect x="262" y="70" width="78" height="32" rx="7" fill="#ff5c3a"/>
+    <text x="301" y="94" font-size="22" font-weight="800" fill="#ffffff" text-anchor="middle" letter-spacing="2">NOW</text>
+  </g>
+</svg>

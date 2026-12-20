@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Delmarva EMS incident map</title>
-<meta name="claude:search" content="A live incident map of the Delmarva peninsula for Eastern Shore Fire and EMS dispatch traffic. Pins appear for each call with town, county, time and nature, and the map zooms to a five-mile area around each one and rotates between active calls. Dark dispatch-board style map with a side list of active calls and a demo mode with sample calls.">
+<title>Delmarva Incidents Now</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20100%20100%22%20role%3D%22img%22%20aria-label%3D%22Delmarva%20Incidents%20Now%22%3E%20%3Crect%20width%3D%22100%22%20height%3D%22100%22%20rx%3D%2222%22%20fill%3D%22%230b1726%22/%3E%20%3Cpath%20d%3D%22M40%206%20L56%206%20L58%2016%20L64%2026%20L74%2037%20L80%2045%20L79%2058%20L76%2070%20L70%2082%20L62%2092%20L56%2097%20L53%2091%20L47%2081%20L39%2075%20L28%2071%20L34%2065%20L22%2060%20L30%2054%20L20%2048%20L32%2042%20L26%2034%20L36%2028%20L33%2018%20L38%2012%20Z%22%20fill%3D%22%2316314f%22%20stroke%3D%22%234fb3e8%22%20stroke-width%3D%222.4%22%20stroke-linejoin%3D%22round%22/%3E%20%3Ccircle%20cx%3D%2254%22%20cy%3D%2250%22%20r%3D%2217%22%20fill%3D%22none%22%20stroke%3D%22%23ff5c3a%22%20stroke-width%3D%222%22%20opacity%3D%22.35%22/%3E%20%3Ccircle%20cx%3D%2254%22%20cy%3D%2250%22%20r%3D%2210.5%22%20fill%3D%22none%22%20stroke%3D%22%23ff5c3a%22%20stroke-width%3D%222.4%22%20opacity%3D%22.7%22/%3E%20%3Ccircle%20cx%3D%2254%22%20cy%3D%2250%22%20r%3D%225%22%20fill%3D%22%23ff5c3a%22/%3E%20%3C/svg%3E">
+<meta name="claude:search" content="Delmarva Incidents Now: a live incident map of the Delmarva peninsula for Eastern Shore Fire and EMS dispatch traffic. Pins appear for each call with town, county, time and nature, and the map zooms to a five-mile area around each one and rotates between active calls. Dark dispatch-board style map with a side list of active calls and a demo mode with sample calls.">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Inter:wght@400;500;600&display=swap">
@@ -23,7 +24,10 @@ button:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
 <style>
 header{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:10px 16px;background:var(--bg);border-bottom:1px solid var(--line);z-index:2}
 header h1{font-size:22px;font-weight:700;margin:0;line-height:1.05;letter-spacing:-.01em}
-header h1 span{color:var(--sky)}
+header h1{display:flex;align-items:center;gap:8px}
+header h1 .brand{display:block;width:auto;height:58px;margin:-6px 0}
+header h1 .t2{color:var(--sky)}
+header h1 .now{background:#ff5c3a;color:#fff;font-size:13px;font-weight:800;letter-spacing:.12em;border-radius:5px;padding:4px 7px 3px;line-height:1}
 .stat{display:flex;align-items:baseline;gap:6px;color:var(--dim);font-size:13px}
 .stat .num{font-size:24px;font-weight:600;color:var(--ink)}
 #mode{margin-left:auto;font-size:13px;color:var(--dim);display:flex;align-items:center;gap:8px}
@@ -36,7 +40,7 @@ header h1 span{color:var(--sky)}
 .legend .credit{margin-top:4px;color:var(--dim);font-size:11px;max-width:220px}
 </style>
 <header>
-  <h1>Delmarva <span>EMS</span></h1>
+  <h1><svg class="brand" height="58" aria-label="Delmarva Incidents Now" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 372 120" role="img"> <rect width="372" height="120" rx="20" fill="#0b1726"/> <g transform="translate(10 10)"> <path d="M40 6 L56 6 L58 16 L64 26 L74 37 L80 45 L79 58 L76 70 L70 82 L62 92 L56 97 L53 91 L47 81 L39 75 L28 71 L34 65 L22 60 L30 54 L20 48 L32 42 L26 34 L36 28 L33 18 L38 12 Z" fill="#16314f" stroke="#4fb3e8" stroke-width="2.4" stroke-linejoin="round"/> <circle cx="54" cy="50" r="17" fill="none" stroke="#ff5c3a" stroke-width="2" opacity=".35"/> <circle cx="54" cy="50" r="10.5" fill="none" stroke="#ff5c3a" stroke-width="2.4" opacity=".7"/> <circle cx="54" cy="50" r="5" fill="#ff5c3a"/> </g> <g font-family="Outfit, 'Segoe UI', Arial, sans-serif"> <text x="112" y="58" font-size="40" font-weight="700" fill="#e8f1fa" letter-spacing="-0.5">Delmarva</text> <text x="112" y="96" font-size="32" font-weight="600" fill="#4fb3e8">Incidents</text> <rect x="262" y="70" width="78" height="32" rx="7" fill="#ff5c3a"/> <text x="301" y="94" font-size="22" font-weight="800" fill="#ffffff" text-anchor="middle" letter-spacing="2">NOW</text> </g> </svg></h1>
   <div class="stat"><span class="num" id="count">0</span> calls in 24 hrs</div>
   <div class="stat"><span class="num" id="activeCount">0</span> active</div>
   <div class="stat" id="rotateInfo">Overview</div>

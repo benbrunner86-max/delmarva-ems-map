@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Delmarva Incidents Now">
+  <rect width="100" height="100" rx="22" fill="#0b1726"/>
+  <!-- the Delmarva peninsula, stylized -->
+  <path d="M40 6 L56 6 L58 16 L64 26 L74 37 L80 45 L79 58 L76 70 L70 82 L62 92 L56 97 L53 91 L47 81 L39 75 L28 71 L34 65 L22 60 L30 54 L20 48 L32 42 L26 34 L36 28 L33 18 L38 12 Z"
+        fill="#16314f" stroke="#4fb3e8" stroke-width="2.4" stroke-linejoin="round"/>
+  <!-- a live incident ping -->
+  <circle cx="54" cy="50" r="17" fill="none" stroke="#ff5c3a" stroke-width="2" opacity=".35"/>
+  <circle cx="54" cy="50" r="10.5" fill="none" stroke="#ff5c3a" stroke-width="2.4" opacity=".7"/>
+  <circle cx="54" cy="50" r="5" fill="#ff5c3a"/>
+</svg>
