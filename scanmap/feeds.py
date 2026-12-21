@@ -332,21 +332,58 @@ class TomTomCrashFeed(_Poller):
 
 class HereCrashFeed(_Poller):
     """Accidents from HERE's Traffic API (v7 incidents). HERE's free Limited plan allows 1,000 requests a
-    day: the four boxes every 10 minutes is 576 a day."""
+    day. The four boxes every 10 minutes is 576 a day, and a hard daily cap (DAILY_CAP, kept in a file so
+    a restart doesn't reset it) stops all requests for the rest of the day before the free limit could be
+    reached. If HERE ever answers "too many requests" or "payment required", the feed stops until the
+    next day too."""
     API = "https://data.traffic.hereapi.com/v7/incidents"
     BOXES = TomTomCrashFeed.BOXES
+    DAILY_CAP = 800                       # well under the free plan's 1,000 a day
 
-    def __init__(self, key: str, every_minutes: int = 10):
+    def __init__(self, key: str, every_minutes: int = 10, daily_cap: int = DAILY_CAP):
         super().__init__()
-        self.key, self.every = key, every_minutes * 60
+        self.key, self.every = key, max(every_minutes, 6) * 60     # 4 requests every 6 min = 960/day at most
+        self.cap = min(int(daily_cap), 950)
         self.open: dict[str, Report] = {}
+        from pathlib import Path
+        self.count_file = Path(__file__).with_name("here_usage.json")
+
+    def _usage(self) -> dict:
+        import json
+        today = datetime.utcnow().strftime("%Y-%m-%d")              # HERE's day runs on UTC
+        try:
+            u = json.loads(self.count_file.read_text())
+        except Exception:
+            u = {}
+        return u if u.get("day") == today else {"day": today, "used": 0, "stopped": False}
+
+    def _save(self, u: dict):
+        import json
+        try:
+            self.count_file.write_text(json.dumps(u))
+        except OSError as e:
+            log.warning("HERE usage not saved: %s", e)
 
     async def fetch(self) -> list[Report]:
+        u = self._usage()
+        if u.get("stopped") or u["used"] + len(self.BOXES) > self.cap:
+            if not u.get("noted"):
+                log.info("HERE: daily cap reached (%s requests today); no more checks until 00:00 UTC", u["used"])
+                u["noted"] = True
+                self._save(u)
+            return []
         now_open, out = {}, []
         async with httpx.AsyncClient(timeout=20) as c:
             for box in self.BOXES:
+                u["used"] += 1                     # counted before sending, so a failed request still counts
+                self._save(u)
                 r = await c.get(self.API, params={"in": f"bbox:{box}", "locationReferencing": "shape",
                                                   "apiKey": self.key})
+                if r.status_code in (402, 429):
+                    u["stopped"] = True
+                    self._save(u)
+                    log.warning("HERE answered %s; no more checks until 00:00 UTC", r.status_code)
+                    return []
                 r.raise_for_status()
                 for res in r.json().get("results") or []:
                     d = res.get("incidentDetails") or {}
@@ -793,7 +830,8 @@ def build_feeds(cfg: dict) -> list:
         out.append(TomTomCrashFeed(tt_key, tt.get("every_minutes", 20)))
     here_key = os.environ.get("HERE_API_KEY", "")
     if here_key and (feeds_cfg.get("here_crashes") or {}).get("enabled", True):
-        out.append(HereCrashFeed(here_key, (feeds_cfg.get("here_crashes") or {}).get("every_minutes", 10)))
+        hc = feeds_cfg.get("here_crashes") or {}
+        out.append(HereCrashFeed(here_key, hc.get("every_minutes", 10), hc.get("daily_cap", HereCrashFeed.DAILY_CAP)))
     nd = feeds_cfg.get("nextdoor", {})
     if nd.get("enabled") and nd.get("access_token"):
         out.append(NextdoorFeed(nd["access_token"], nd.get("base_url", ""), nd.get("areas", []),
