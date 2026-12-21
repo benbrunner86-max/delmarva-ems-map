@@ -239,8 +239,9 @@ class Conditions:
                         continue
                 elif event in PUBLIC_EVENTS or event in CIVIL_EVENTS:
                     continue
-                # every weather watch and warning (advisories and statements are not watches/warnings)
-                kind = "warning" if ("Warning" in event or "Emergency" in event) else "watch" if "Watch" in event else None
+                # every weather warning, watch and advisory (statements are left out)
+                kind = ("warning" if ("Warning" in event or "Emergency" in event) else "watch" if "Watch" in event
+                        else "advisory" if "Advisory" in event else None)
                 if not kind or p.get("id") in seen or p.get("status", "Actual") != "Actual":
                     continue
                 if is_marine:
@@ -263,11 +264,11 @@ class Conditions:
                         continue
                 seen.add(p.get("id"))
                 out.append({"id": p.get("id"), "event": event, "kind": kind, "counties": counties,
-                            "marine": is_marine, "where": _clean(p.get("areaDesc") or "", 160) if is_marine else "",
+                            "marine": is_marine, "where": _clean(p.get("areaDesc") or "", 600) if is_marine else "",
                             "headline": p.get("headline", ""), "ends": p.get("ends") or p.get("expires"),
                             "shapes": shapes})
-        # warnings after watches so warnings draw on top
-        out.sort(key=lambda a: (a["kind"] == "warning", a["event"]))
+        # advisories first, then watches, then warnings, so the most serious draw on top
+        out.sort(key=lambda a: ({"advisory": 0, "watch": 1, "warning": 2}[a["kind"]], a["event"]))
         self.state["alerts"] = out
         self._nws_public = public
         self._merge_public()

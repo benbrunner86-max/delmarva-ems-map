@@ -308,25 +308,31 @@ tiles.once('tileload', hideOwnRoads);
 const streetNames = L.tileLayer('', tileOpts);
 streetNames.once('tileload', hideOwnRoads);
 function useCarto(key) {
-  if (!key || cfg.tomtom_api_key) return;
+  if (!key) return;
   tiles.setUrl(cartoUrl('dark_nolabels', key)).addTo(map).bringToBack();
   streetNames.setUrl(cartoUrl('dark_all', key));
   const swap = () => { if (map.getZoom() >= 11) { streetNames.addTo(map).bringToBack(); map.removeLayer(tiles); }
                        else { tiles.addTo(map).bringToBack(); map.removeLayer(streetNames); } };
   map.on('zoomend', swap); swap();
 }
-// With a TomTom key: their night street map (every road, street names, route-number shields)
-// and live traffic colors on every road, refreshed every 5 minutes.
+// With a TomTom key: live traffic colors on every road. TomTom's free plan allows 50,000 map images a
+// day, and a 24/7 stream zooming to a new call every minute uses a lot of them, so: the street map
+// stays CARTO's when a CARTO key is set (TomTom then supplies only the traffic layer), the traffic
+// layer refreshes every 10 minutes, and it isn't drawn when zoomed all the way out.
 let ttFlow = null;
 function useTomTom(key) {
   if (!key) return;
-  map.removeLayer(tiles); map.removeLayer(streetNames);
-  L.tileLayer(`https://api.tomtom.com/map/1/tile/basic/night/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&tileSize=256`,
-    {maxZoom:20, attribution:'&copy; TomTom'}).addTo(map).bringToBack();
+  if (!cfg.carto_api_key) {                     // no CARTO: TomTom's night street map as well
+    map.removeLayer(tiles); map.removeLayer(streetNames);
+    L.tileLayer(`https://api.tomtom.com/map/1/tile/basic/night/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&tileSize=256`,
+      {maxZoom:20, attribution:'&copy; TomTom'}).addTo(map).bringToBack();
+    document.getElementById('map').classList.add('tt');
+  }
   ttFlow = L.tileLayer(`https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&thickness=7&t={t}`,
-    {pane:'trafficPane', maxZoom:20, opacity:.9, t:() => Math.floor(Date.now() / 300000)}).addTo(map);
-  setInterval(() => ttFlow.redraw(), 300000);
-  document.getElementById('map').classList.add('tt');
+    {pane:'trafficPane', maxZoom:20, minZoom:8, opacity:.9, attribution:'Traffic &copy; TomTom',
+     updateWhenZooming:false, updateWhenIdle:true, keepBuffer:1, t:() => Math.floor(Date.now() / 600000)}).addTo(map);
+  setInterval(() => ttFlow.redraw(), 600000);
+  trafficLayer.clearLayers();                   // TomTom covers every road; the sensor stretches aren't needed
 }
 
 // ---------- panes: weather alerts under traffic, traffic under labels, labels under pins ----------
@@ -439,8 +445,15 @@ const WX_COLORS = {
   'Gale Warning':'#dda0dd', 'Gale Watch':'#ffc0cb', 'Storm Warning':'#9400d3', 'Storm Watch':'#ffe4b5',
   'Special Marine Warning':'#ffa500', 'Heavy Freezing Spray Warning':'#00bfff', 'Heavy Freezing Spray Watch':'#bc8f8f',
   'Tsunami Warning':'#fd6347', 'Tsunami Watch':'#ff00ff', 'Dust Storm Warning':'#ffe4c4',
+  // advisories (drawn lighter: dotted outline, faint fill)
+  'Small Craft Advisory':'#d8bfd8', 'Brisk Wind Advisory':'#d8bfd8', 'Wind Advisory':'#d2b48c', 'Lake Wind Advisory':'#d2b48c',
+  'Winter Weather Advisory':'#7b68ee', 'Dense Fog Advisory':'#708090', 'Dense Smoke Advisory':'#f0e68c',
+  'Coastal Flood Advisory':'#7cfc00', 'Flood Advisory':'#00ff7f', 'Hydrologic Advisory':'#00ff7f', 'Frost Advisory':'#6495ed',
+  'Freezing Fog Advisory':'#008080', 'Freezing Spray Advisory':'#00bfff', 'Heat Advisory':'#ff7f50',
+  'Cold Weather Advisory':'#afeeee', 'Wind Chill Advisory':'#afeeee', 'High Surf Advisory':'#ba55d3',
+  'Low Water Advisory':'#a52a2a', 'Air Stagnation Advisory':'#808080', 'Ashfall Advisory':'#696969',
 };
-const wxColor = a => WX_COLORS[a.event] || (a.kind === 'warning' ? '#ff3b3b' : '#ffd23f');
+const wxColor = a => WX_COLORS[a.event] || (a.kind === 'warning' ? '#ff3b3b' : a.kind === 'watch' ? '#ffd23f' : '#9ad0ff');
 // dark text on light badges, white text on dark ones
 const inkOn = hex => { const n = parseInt(hex.slice(1), 16), r = n >> 16, g = n >> 8 & 255, b = n & 255;
   return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#07111d' : '#fff'; };
@@ -454,16 +467,19 @@ function drawAlerts(alerts) {
   for (const a of alerts || []) {
     const c = wxColor(a);
     keyed.set(a.event, a);
-    const style = {pane:'alertPane', color:c, weight:a.kind === 'warning' ? 2.5 : 2, fillColor:c,
-                   fillOpacity:a.kind === 'warning' ? .22 : .12, dashArray:a.kind === 'watch' ? '6 4' : null};
+    const adv = a.kind === 'advisory';
+    const style = {pane:'alertPane', color:c, weight:a.kind === 'warning' ? 2.5 : adv ? 1.5 : 2, fillColor:c,
+                   opacity:adv ? .75 : 1, fillOpacity:a.kind === 'warning' ? .22 : adv ? .06 : .12,
+                   dashArray:a.kind === 'watch' ? '6 4' : adv ? '2 5' : null};
     for (const g of a.shapes || []) L.geoJSON(g, {style:() => style, interactive:false}).addTo(alertLayer);
     for (const rings of a.rings || []) L.polygon(rings, {...style, interactive:false}).addTo(alertLayer);
   }
   // legend lists only the watches and warnings in effect right now, warnings first
   const lg = document.getElementById('wxLegend');
-  if (lg) lg.innerHTML = [...keyed.values()].sort((x, y) => (y.kind === 'warning') - (x.kind === 'warning'))
+  const RANK = {warning:0, watch:1, advisory:2};
+  if (lg) lg.innerHTML = [...keyed.values()].sort((x, y) => RANK[x.kind] - RANK[y.kind])
     .map(a => { const c = wxColor(a);
-      return `<div><i class="box" style="background:${c}44;border:1.5px ${a.kind === 'watch' ? 'dashed' : 'solid'} ${c}"></i>${esc(a.event)}</div>`; }).join('');
+      return `<div><i class="box" style="background:${c}${a.kind === 'advisory' ? '22' : '44'};border:1.5px ${a.kind === 'watch' ? 'dashed' : a.kind === 'advisory' ? 'dotted' : 'solid'} ${c}"></i>${esc(a.event)}</div>`; }).join('');
 }
 
 // ---------- radar: the last 2 hours of NWS NEXRAD, looping ----------
@@ -547,13 +563,16 @@ setInterval(() => { if (!radarMode && Date.now() - radarLast >= RADAR_EVERY) rad
 const fmtEnd = t => t ? new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York', weekday:'short'}) : '';
 // Crawl priority:
 //  1. AMBER / Silver / Blue / etc. alert active -> only those (plus any Tornado Warning) until cleared
-//  2. any weather warning -> watches and warnings, no temperatures
-//  3. otherwise -> any watches, then temperatures
+//  2. any weather warning -> warnings, watches and advisories, no temperatures
+//  3. otherwise -> any watches and advisories, then temperatures
 function drawCrawl(cond, sample) {
   const pub = cond.public_alerts || [];
-  const wx = cond.alerts || [];
+  const shortWhere = w => { const parts = String(w || 'Bay waters').split(';').map(x => x.trim()).filter(Boolean);
+    return parts[0] + (parts.length > 1 ? ` and ${parts.length - 1} more area${parts.length > 2 ? 's' : ''}` : ''); };
+  const wx = (cond.alerts || []).slice().sort((x, y) => ({warning:0, watch:1, advisory:2}[x.kind] - {warning:0, watch:1, advisory:2}[y.kind]));
   const wxItem = a => { const c = wxColor(a);
-    return `<span><b class="w" style="background:${c};color:${inkOn(c)}">${esc(a.event)}</b> ${esc(a.marine ? (a.where || 'Bay waters') : (a.counties || []).join(', '))}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`; };
+    if (a.kind === 'advisory') return `<span><b class="w" style="background:transparent;color:${c};border:1.5px dotted ${c}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`;
+    return `<span><b class="w" style="background:${c};color:${inkOn(c)}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`; };
   const pubItem = a => `<span><b class="w pa ${esc(a.kind)}">${esc(a.title)}</b> ${esc(String(a.text || '').replace(new RegExp('^' + a.title + '[:\\s-]*', 'i'), ''))}</span>`;
   let items, label = 'Weather', mode = '';
   if (pub.length) {
@@ -619,7 +638,7 @@ function applyConditions(cond, sample) {
   drawTraffic(cond.speeds); if (cond.all_roads) { const keep = trafficLayer.getLayers(); trafficLayer.clearLayers(); drawAllRoadTraffic(true); keep.forEach(l => l.addTo(trafficLayer)); }
   drawIce(cond.ice); drawAlerts(cond.alerts); drawCrawl(cond, sample);
   const had = wxList.length;
-  wxList = (cond.alerts || []).filter(a => (a.shapes || []).length || (a.rings || []).length);
+  wxList = (cond.alerts || []).filter(a => a.kind !== 'advisory' && ((a.shapes || []).length || (a.rings || []).length));
   if (!had && wxList.length && !incidents.length) schedule();     // start touring the warning areas
 }
 
@@ -1015,6 +1034,9 @@ function startDemo() {
     {event:'Gale Warning', kind:'warning', marine:true, counties:[], where:'Chesapeake Bay from Sandy Point to North Beach',
      ends:Date.now() + 12 * 3600e3, headline:'Sample only. Gale Warning: northwest winds 25 to 30 knots with gusts up to 40 knots.',
      shapes:[{type:'Polygon', coordinates:[[[-76.42,38.99],[-76.33,38.99],[-76.38,38.70],[-76.50,38.70],[-76.42,38.99]]]}]},
+    {event:'Small Craft Advisory', kind:'advisory', marine:true, counties:[], ends:Date.now() + 15 * 3600e3,
+     where:'Coastal waters from Fenwick Island DE to Chincoteague VA out 20 NM; Coastal waters from Chincoteague to Parramore Island VA out 20 NM',
+     shapes:[{type:'Polygon', coordinates:[[[-75.05,38.45],[-74.75,38.45],[-74.95,37.75],[-75.30,37.75],[-75.05,38.45]]]}]},
   ];
   document.getElementById('dMix').onclick = e => demoToggle(e.currentTarget,
     () => demoCond.alerts.push(...MIX), () => demoCond.alerts = demoCond.alerts.filter(a => !MIX.includes(a)));
