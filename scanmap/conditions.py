@@ -139,7 +139,7 @@ class Conditions:
         self.cfg = cfg or {}
         self.publish = publish          # async callback(dict)
         self.state = {"speeds": [], "temps": [], "alerts": [], "public_alerts": [],
-                      "ice": {"spots": [], "counties": []}, "updated": None}
+                      "ice": {"spots": [], "counties": []}, "roadwork": [], "updated": None}
         self._nws_public: list[dict] = []
         self._sign_public: list[dict] = []
         self.on_slowdown = None          # async callback(event: dict, cleared: bool)
@@ -150,7 +150,8 @@ class Conditions:
     async def run(self):
         await asyncio.gather(self._loop(self.speeds, 60), self._loop(self.temps, 600),
                              self._loop(self.alerts, 60), self._loop(self.signs, 60),
-                             self._loop(self.ice, 600), self._loop(self.news_alerts, 300))
+                             self._loop(self.ice, 600), self._loop(self.news_alerts, 300),
+                             self._loop(self.roadwork, 300))
 
     async def news_alerts(self) -> bool:
         return self.refresh_alerts()        # drops alerts that have gone 72 hours without a new report
@@ -270,6 +271,64 @@ class Conditions:
         if out:
             self.state["temps"] = out
         return bool(out)
+
+    # ------------------------------------------------------ road closures and work zones
+    async def roadwork(self) -> bool:
+        """Road closures and work zones on Delmarva: Maryland CHART's Active Road Closures feed and
+        DelDOT's travel advisories (construction, road closures). Shoulder-only work is left out."""
+        from .places import COUNTIES
+        import re
+        out = []
+        async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "DelmarvaIncidentsNow/1.0"}) as c:
+            url = self.cfg.get("closures_url") or \
+                "https://chartexp1.sha.maryland.gov/CHARTExportClientService/getActiveClosureMapDataJSON.do"
+            try:
+                rows = (await c.get(url)).json()
+                rows = rows.get("data") or rows.get("features") or [] if isinstance(rows, dict) else rows
+                md = {x.lower() for x in COUNTIES}
+                for r in rows:
+                    a = r.get("attributes", r)
+                    county = str(a.get("county") or "").replace(" County", "")
+                    if county.lower() not in md or a.get("closed") or a.get("lat") is None:
+                        continue
+                    lanes = str(a.get("lanesStatus") or a.get("lanesClosed") or "")
+                    low = lanes.lower()
+                    if lanes and "lane" not in low and "all" not in low and "ramp" not in low:
+                        continue                                       # shoulder work only
+                    full = "all lanes closed" in low or "road closed" in low
+                    where = re.sub(r"^\s*(Active Closure|Closure)\s*@\s*", "", str(a.get("description") or a.get("name") or ""))
+                    where = re.sub(r"\s*\(MM [^)]*\)", "", where).strip()
+                    out.append({"id": f"md:{a.get('id')}", "kind": "closure" if full else "work",
+                                "where": where.title().replace("Us ", "US ").replace("Md ", "MD ").replace("I-", "I-"),
+                                "detail": lanes, "county": county, "lat": float(a["lat"]), "lon": float(a["lon"])})
+            except Exception as e:
+                log.warning("CHART closures failed: %s", e)
+            try:
+                d = (await c.get("https://tmc.deldot.gov/json/advisory.json")).json()
+                cmap = {"N": "New Castle", "K": "Kent (DE)", "S": "Sussex"}
+                for a in d.get("advisories") or []:
+                    code = (a.get("type") or {}).get("code")
+                    w = a.get("where") or {}
+                    text = " ".join(str(w.get("location") or "").split())
+                    if w.get("lat") is None or not text:
+                        continue
+                    up = text.upper()
+                    if code == "RC" or (code == "ST" and "CLOSED" in up):
+                        kind = "closure"
+                    elif code == "C":
+                        kind = "closure" if re.search(r"\bRD\b.*\bCLOSED BETWEEN|IS CLOSED|ROAD CLOSED", up) and "LANE" not in up else "work"
+                    else:
+                        continue
+                    where, _, detail = text.partition(":")
+                    out.append({"id": f"de:{a.get('id')}", "kind": kind, "where": where.strip().title(),
+                                "detail": (detail.strip() or str(a.get("impact") or "")).capitalize(),
+                                "county": cmap.get(((w.get("county") or {}).get("code") or ""), ""),
+                                "lat": float(w["lat"]), "lon": float(w["lon"])})
+            except Exception as e:
+                log.warning("DelDOT advisories failed: %s", e)
+        out.sort(key=lambda x: (x["kind"] != "closure", x["county"], x["where"]))
+        self.state["roadwork"] = out
+        return True
 
     # -------------------------------------------------------------- alerts
     async def _zone_shape(self, c: httpx.AsyncClient, url: str):

@@ -189,6 +189,13 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 .lbl.bridge::before{content:"";display:inline-block;width:12px;height:4px;border:2px solid #ffcf99;border-width:2px 0;margin-right:4px;vertical-align:1px}
 #map.z-low .lbl.minor,#map.z-low .lbl.bridge{display:none}
 #map.z-mid .lbl.minor,#map.z-low .lbl.minor{display:none}
+.rw{width:18px;height:18px;transform:translate(-50%,-50%);border-radius:4px;display:flex;align-items:center;justify-content:center;font:800 11px Inter,sans-serif;box-shadow:0 0 0 2px #0b1726}
+.rw.work{background:#ff8c1a;color:#1a0d00;border-radius:3px 3px 9px 9px}
+.rw.closure{background:#e8edf3;color:#c40000;border:2px solid #c40000;border-radius:50%}
+.rw.focus{transform:translate(-50%,-50%) scale(1.5)}
+#map.z-far .rw:not(.focus),#map.z-low .rw.work:not(.focus){display:none}
+.legend .rw{display:inline-flex;transform:none;width:12px;height:12px;margin:0 8px 0 3px;vertical-align:middle;font-size:0;box-shadow:none}
+.areaPop .rwtag{display:inline-block;padding:2px 9px;border-radius:4px;font-weight:700}
 #ctxMenu{display:none;position:fixed;z-index:3000;background:#0b1726;border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 6px 20px #0009}
 #ctxMenu button{display:block;width:100%;background:none;border:0;color:#ff8a8a;font:600 14px Inter,sans-serif;padding:8px 14px;text-align:left;border-radius:6px;cursor:pointer}
 #ctxMenu button:hover{background:#ff3b3b22}
@@ -377,7 +384,7 @@ map.on('zoomend', zoomClass); zoomClass();
 const legend = L.control({position:'bottomleft'});
 legend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.innerHTML =
   '<div><i style="background:#3ddc84"></i>Traffic moving (50+ mph)</div><div><i style="background:#ffd23f"></i>Slow (30–49 mph)</div><div><i style="background:#ff3b3b"></i>Heavy (under 30 mph)</div>' +
-  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="radar"></i>Radar, last 2 hours</div><div id="wxLegend"></div>' +
+  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="radar"></i>Radar, last 2 hours</div><div><span class="rw closure"></span>Road closed</div><div><span class="rw work"></span>Lane closure / work zone</div><div id="wxLegend"></div>' +
   '<div class="credit" id="musicCredit"></div>';
   return d; };
 legend.addTo(map);
@@ -489,6 +496,22 @@ function drawAlerts(alerts) {
   if (lg) lg.innerHTML = [...keyed.values()].sort((x, y) => RANK[x.kind] - RANK[y.kind])
     .map(a => { const c = wxColor(a);
       return `<div><i class="box" style="background:${c}${a.kind === 'advisory' ? '22' : '44'};border:1.5px ${a.kind === 'watch' ? 'dashed' : a.kind === 'advisory' ? 'dotted' : 'solid'} ${c}"></i>${esc(a.event)}</div>`; }).join('');
+}
+
+// ---------- road closures and work zones (MD CHART, DelDOT) ----------
+const roadLayer2 = L.layerGroup().addTo(map);
+let roadList = [], roadIdx = -1, sinceRoad = 0;
+const ROAD_SECS = 10, ROAD_EVERY = 2;                 // one after every 2 calls, 10 seconds each
+function drawRoadwork(list) {
+  const key = JSON.stringify((list || []).map(r => r.id));
+  if (key === drawRoadwork.last) return;                // unchanged: keep the markers (and the tour) as they are
+  drawRoadwork.last = key;
+  roadLayer2.clearLayers();
+  roadList = (list || []).filter(r => r.lat != null);
+  for (const r of roadList)
+    r.marker = L.marker([r.lat, r.lon], {pane:'labelPane', interactive:false, keyboard:false,
+      icon:L.divIcon({className:'', html:`<div class="rw ${r.kind}">${r.kind === 'closure' ? '' : '!'}</div>`, iconSize:[0, 0]})}).addTo(roadLayer2);
+  if (roadIdx >= roadList.length) roadIdx = -1;
 }
 
 // ---------- radar: the last 2 hours of NWS NEXRAD, looping ----------
@@ -685,7 +708,7 @@ function drawAllRoadTraffic(on) {
 function applyConditions(cond, sample) {
   lastCond = cond;
   drawTraffic(cond.speeds); if (cond.all_roads) { const keep = trafficLayer.getLayers(); trafficLayer.clearLayers(); drawAllRoadTraffic(true); keep.forEach(l => l.addTo(trafficLayer)); }
-  drawIce(cond.ice); drawAlerts(cond.alerts); drawCrawl(cond, sample);
+  drawIce(cond.ice); drawAlerts(cond.alerts); drawCrawl(cond, sample); drawRoadwork(cond.roadwork);
   const had = wxList.length;
   wxList = (cond.alerts || []).filter(a => (a.shapes || []).length || (a.rings || []).length);
   warnList = wxList.filter(a => a.kind === 'warning');
@@ -694,7 +717,7 @@ function applyConditions(cond, sample) {
   const fresh = warnList.find(a => a.id && !seenWarn.has(a.id));
   warnList.forEach(a => a.id && seenWarn.add(a.id));
   if (fresh && had !== undefined && !radarMode && !sample) { showArea(fresh); return; }
-  if (!had && wxList.length && !incidents.length) schedule();     // start touring the weather areas
+  if (!incidents.length && !showingArea && !nextSwitchAt && (wxList.length || roadList.length)) schedule();   // start touring
 }
 
 // ---------- state ----------
@@ -836,6 +859,27 @@ function startMinorRun() {                // the 15-minute moment for watches an
   setTimeout(() => { if (lastCond && !minorWindow()) { drawAlerts(lastCond.alerts); drawCrawl(lastCond); } }, minorUntil - Date.now() + 500);
 }
 const flashLayer = L.layerGroup().addTo(map);
+function showRoad() {
+  if (!roadList.length) return false;
+  radarStop();
+  roadIdx = (roadIdx + 1) % roadList.length;
+  const r = roadList[roadIdx];
+  showingArea = 'road'; areaSecs = ROAD_SECS; sinceRoad = 0;
+  if (ring) { map.removeLayer(ring); ring = null; }
+  map.closePopup();
+  document.querySelectorAll('.rw.focus').forEach(x => x.classList.remove('focus'));
+  r.marker?.getElement()?.querySelector('.rw')?.classList.add('focus');
+  map.flyTo([r.lat, r.lon], 13, {duration:1.4});
+  const closed = r.kind === 'closure';
+  areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:300, className:'areaPop', offset:[0, -8]}).setLatLng([r.lat, r.lon])
+    .setContent(`<h3><span class="rwtag" style="background:${closed ? '#c40000' : '#ff8c1a'};color:${closed ? '#fff' : '#1a0d00'}">${closed ? 'Road closed' : 'Work zone'}</span></h3>
+      <div class="where">${esc(r.where)}${r.county ? ` · ${esc(r.county.replace(' (DE)', ''))} County` : ''}</div>
+      ${r.detail ? `<div class="det">${esc(r.detail)}</div>` : ''}`);
+  setTimeout(() => showingArea === 'road' && areaPopup.openOn(map), 900);
+  render();
+  schedule();
+  return true;
+}
 function showArea(which) {
   const list = which === 'minor' ? minorList : warnList;
   if (!list.length) return false;
@@ -874,11 +918,15 @@ function step() {
   if (was !== 'minor' && minorList.length && Date.now() - minorLast >= MINOR_EVERY_MS) {
     startMinorRun(); if (showArea('minor')) return;
   }
+  if (was === 'road') document.querySelectorAll('.rw.focus').forEach(x => x.classList.remove('focus'));
   // a warning after every call (or back to back when there are no calls)
   if (!was && warnList.length && (!incidents.length || sinceArea >= 1) && showArea('warn')) return;
   if (was === 'warn' && !incidents.length && warnList.length > 1 && warnIdx < warnList.length - 1 && showArea('warn')) return;
+  // road closures and work zones: one after every 2 calls; with no calls, one after another
+  if (was !== 'road' && roadList.length && (!incidents.length || sinceRoad >= ROAD_EVERY) && showRoad()) return;
+  if (was === 'road' && !incidents.length && !warnList.length && showRoad()) return;
   if (!incidents.length) { if (warnList.length && was !== 'warn' && showArea('warn')) return; overview(); return; }
-  sinceArea++;
+  sinceArea++; sinceRoad++;
   const idx = incidents.findIndex(i => i.id === focusId);
   focus(incidents[(idx + 1) % incidents.length].id, true);
 }
@@ -889,13 +937,13 @@ function schedule() {
   const cur = incidents.find(i => i.id === focusId);
   let secs = showingArea ? areaSecs : cur ? dwell(cur, incidents.length) : interval(incidents.length);
   const info = document.getElementById('rotateInfo');
-  if (!incidents.length && !wxList.length) { info.textContent = 'Overview'; nextSwitchAt = 0; curSecs = 0; return; }
+  if (!incidents.length && !wxList.length && !roadList.length) { info.textContent = 'Overview'; nextSwitchAt = 0; curSecs = 0; return; }
   if (!incidents.length && !showingArea && !warnList.length)                       // overview until the next 15-minute moment
-    secs = Math.max(5, Math.ceil((minorLast + MINOR_EVERY_MS - Date.now()) / 1000));
+    secs = roadList.length ? 15 : Math.max(5, Math.ceil((minorLast + MINOR_EVERY_MS - Date.now()) / 1000));
   if (!secs && !wxList.length) { info.textContent = 'Holding on 1 call'; nextSwitchAt = 0; curSecs = 0; return; }
   if (!secs) secs = incidents.length ? cfg.rotate_2_to_5 : 2;   // one call (or none) plus warning areas
   curSecs = secs;
-  info.textContent = showingArea ? `Weather · next in ${secs}s` : `Next in ${secs}s`;
+  info.textContent = showingArea === 'road' ? `Roads · next in ${secs}s` : showingArea ? `Weather · next in ${secs}s` : `Next in ${secs}s`;
   nextSwitchAt = Date.now() + secs * 1000;
   rotateTimer = setTimeout(step, secs * 1000);
 }
@@ -1120,6 +1168,10 @@ function demoConditions() {
        rings:['Kent',"Queen Anne's",'Caroline','Talbot'].flatMap(byName)},
     ],
     public_alerts: [],
+    roadwork: [
+      {id:'d1', kind:'closure', where:'Sample only. Long Neck Rd between Lakeshore Blvd and Pot Nets Rd', detail:'Closed for a crash cleanup', county:'Sussex', lat:38.629, lon:-75.170},
+      {id:'d2', kind:'work', where:'Sample only. US 50 West between Second St and Mulberry Dr', detail:'Right lane closed', county:'Talbot', lat:38.756, lon:-76.063},
+    ],
   };
   applyConditions(demoCond, true);
 }
