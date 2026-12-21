@@ -728,6 +728,16 @@ function popupHtml(i) {
     ${i.phase === 'traffic' || !i.details ? '' : `<div class="det">${esc(i.details)}</div>`}${status}${alsoHtml(i)}`;
 }
 
+// The call list always shows the newest calls first: it stays scrolled to the top, even while the map
+// visits an older call further down (if someone scrolls it, it goes back to the top a few seconds later).
+function listToTop() {
+  for (let el = document.getElementById('list'); el && el !== document.body; el = el.parentElement)
+    if (el.scrollTop) el.scrollTop = 0;
+}
+let listTouched = 0;
+document.getElementById('list').addEventListener('wheel', () => listTouched = Date.now(), {passive:true});
+document.getElementById('list').addEventListener('touchmove', () => listTouched = Date.now(), {passive:true});
+setInterval(() => { if (Date.now() - listTouched > 8000) listToTop(); }, 2000);
 function render() {
   const ids = new Set(incidents.map(i => i.id));
   for (const [id, m] of markers) if (!ids.has(id)) { map.removeLayer(m); markers.delete(id); }
@@ -774,7 +784,7 @@ function focus(id, restartTimer) {
   if (ring) map.removeLayer(ring);
   ring = L.circle(center, {radius:cfg.zoom_radius_miles * MI, color:'#4fb3e8', weight:1, dashArray:'4 6', fill:false, interactive:false}).addTo(map);
   render();
-  document.querySelector('#list button.on')?.scrollIntoView({block:'nearest'});
+  listToTop();
   setTimeout(() => markers.get(id)?.openPopup(), 900);
   if (restartTimer) schedule();
 }
