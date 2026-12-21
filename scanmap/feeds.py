@@ -332,18 +332,28 @@ class TomTomCrashFeed(_Poller):
 
 class HereCrashFeed(_Poller):
     """Accidents from HERE's Traffic API (v7 incidents). HERE's free Limited plan allows 1,000 requests a
-    day. The four boxes every 10 minutes is 576 a day, and a hard daily cap (DAILY_CAP, kept in a file so
+    day. The eight boxes every 20 minutes is 576 a day, and a hard daily cap (DAILY_CAP, kept in a file so
     a restart doesn't reset it) stops all requests for the rest of the day before the free limit could be
     reached. If HERE ever answers "too many requests" or "payment required", the feed stops until the
     next day too."""
     API = "https://data.traffic.hereapi.com/v7/incidents"
-    BOXES = TomTomCrashFeed.BOXES
+    # HERE refuses boxes wider or taller than about a degree, so the peninsula is cut into eight (each 0.75° or less)
+    BOXES = ["-76.20,39.35,-75.45,39.85",      # Cecil, New Castle
+             "-76.40,38.75,-75.80,39.35",      # Kent MD, Queen Anne's, Talbot
+             "-75.85,38.75,-75.30,39.35",      # Caroline, Kent (DE)
+             "-76.40,38.15,-75.70,38.75",      # Dorchester, Wicomico west
+             "-75.75,38.15,-75.00,38.75",      # Wicomico east, Sussex, upper Worcester
+             "-76.05,37.60,-75.60,38.15",      # Somerset, Accomack west
+             "-75.65,37.60,-75.20,38.15",      # lower Worcester, Accomack east
+             "-76.05,37.05,-75.40,37.65"]      # Northampton
     DAILY_CAP = 800                       # well under the free plan's 1,000 a day
 
     def __init__(self, key: str, every_minutes: int = 10, daily_cap: int = DAILY_CAP):
         super().__init__()
-        self.key, self.every = key, max(every_minutes, 6) * 60     # 4 requests every 6 min = 960/day at most
         self.cap = min(int(daily_cap), 950)
+        import math                         # never so often that a full day's checks would pass the cap
+        fastest = math.ceil(len(self.BOXES) * 1440 / self.cap)
+        self.key, self.every = key, max(every_minutes, fastest) * 60
         self.open: dict[str, Report] = {}
         from pathlib import Path
         self.count_file = Path(__file__).with_name("here_usage.json")
@@ -379,12 +389,14 @@ class HereCrashFeed(_Poller):
                 self._save(u)
                 r = await c.get(self.API, params={"in": f"bbox:{box}", "locationReferencing": "shape",
                                                   "apiKey": self.key})
-                if r.status_code in (402, 429):
+                if r.status_code in (401, 402, 403, 429):
                     u["stopped"] = True
                     self._save(u)
                     log.warning("HERE answered %s; no more checks until 00:00 UTC", r.status_code)
                     return []
-                r.raise_for_status()
+                if r.status_code != 200:
+                    log.warning("HERE answered %s for box %s: %s", r.status_code, box, r.text[:200])
+                    continue
                 for res in r.json().get("results") or []:
                     d = res.get("incidentDetails") or {}
                     if str(d.get("type", "")).lower() != "accident":
@@ -831,7 +843,7 @@ def build_feeds(cfg: dict) -> list:
     here_key = os.environ.get("HERE_API_KEY", "")
     if here_key and (feeds_cfg.get("here_crashes") or {}).get("enabled", True):
         hc = feeds_cfg.get("here_crashes") or {}
-        out.append(HereCrashFeed(here_key, hc.get("every_minutes", 10), hc.get("daily_cap", HereCrashFeed.DAILY_CAP)))
+        out.append(HereCrashFeed(here_key, hc.get("every_minutes", 20), hc.get("daily_cap", HereCrashFeed.DAILY_CAP)))
     nd = feeds_cfg.get("nextdoor", {})
     if nd.get("enabled") and nd.get("access_token"):
         out.append(NextdoorFeed(nd["access_token"], nd.get("base_url", ""), nd.get("areas", []),
