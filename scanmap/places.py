@@ -122,6 +122,9 @@ COUNTIES = list(TOWNS)
 
 # Extra towns and villages from OpenStreetMap, written by tools/build_osm.py on the server.
 # A name found there that is not listed above is added to its county.
+# the main towns (before the OpenStreetMap villages and hamlets are added): for naming an area
+MAIN_TOWNS = {c: dict(ts) for c, ts in TOWNS.items()}
+
 try:
     import json as _json
     from pathlib import Path as _Path

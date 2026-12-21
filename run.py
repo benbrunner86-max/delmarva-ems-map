@@ -252,11 +252,12 @@ def _miles(a_lat, a_lon, b_lat, b_lon) -> float:
     return math.hypot((a_lat - b_lat) * 69.0, (a_lon - b_lon) * 54.0)
 
 
-def _nearest_town(lat: float, lon: float):
-    """(county, town) of the closest town in the covered counties, or (None, None) if far from all."""
-    from scanmap.places import TOWNS
-    best = min(((_miles(lat, lon, la, lo), c, t) for c, ts in TOWNS.items() for t, (la, lo) in ts.items()),
-               default=(999, None, None))
+def _nearest_town(lat: float, lon: float, main: bool = False):
+    """(county, town) of the closest town in the covered counties, or (None, None) if far from all.
+    main=True: only the main towns (no OSM villages or hamlets), for naming a whole area like a ZIP code."""
+    from scanmap.places import MAIN_TOWNS, TOWNS
+    best = min(((_miles(lat, lon, la, lo), c, t) for c, ts in (MAIN_TOWNS if main else TOWNS).items()
+                for t, (la, lo) in ts.items()), default=(999, None, None))
     return (best[1], best[2]) if best[0] < 8 else (None, None)
 
 
@@ -316,7 +317,7 @@ async def handle_power(rep: Report, board: IncidentBoard):
                                          "text": f"{'Up' if n > before else 'Down'} to {n:,} customers out"})
             await board.on_change(board.snapshot(), focus=None)
         return
-    county, town = _nearest_town(rep.lat, rep.lon)
+    county, town = _nearest_town(rep.lat, rep.lon, main=True)
     if not county:
         return
     inc = Incident(county=county, town=town, nature="Power outage", category="power", details=details,
