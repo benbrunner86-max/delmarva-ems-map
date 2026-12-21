@@ -88,6 +88,10 @@ class IncidentBoard:
         self.history: dict[str, dict] = {}
         try:
             self.history = json.loads(self.history_file.read_text())
+            # news stories are no longer a source: drop calls that came only from news
+            self.history = {k: r for k, r in self.history.items()
+                            if r.get("source") not in ("News", "Google News") and
+                            not str(r.get("source", "")).lower().startswith("news")}
             saved = self.history_file.stat().st_mtime
             for rec in self.history.values():       # calls still open when the bot last stopped
                 if not rec.get("cleared_at"):

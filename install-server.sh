@@ -134,6 +134,14 @@ if [[ -z "${UPLOAD_KEY:-}" ]]; then
   echo "UPLOAD_KEY=$UPLOAD_KEY" >> "$ENV_FILE"
 fi
 
+# ---------------------------------------------------------------- roads and towns (OpenStreetMap)
+# every route, highway and town on the Delmarva peninsula; rebuilt when missing or a month old
+if [[ ! -f "$APP_DIR/web/roads-full.js" ]] || [[ -n "$(find "$APP_DIR/web/roads-full.js" -mtime +30 2>/dev/null)" ]]; then
+  say "Downloading Delmarva roads and towns from OpenStreetMap (a few minutes)…"
+  python3 "$APP_DIR/tools/build_osm.py" || echo "  Road download failed; the map keeps its basic highways. Run again later."
+  chown -R delmarva: "$APP_DIR/web" "$APP_DIR/scanmap" 2>/dev/null || true
+fi
+
 # ---------------------------------------------------------------- bot service
 say "Setting up the bot service…"
 cat > /etc/systemd/system/delmarva-ems.service <<EOF

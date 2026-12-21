@@ -140,6 +140,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
         <button id="dSilver">Sample Silver Alert</button>
         <button id="dTornado">Sample tornado warning</button>
         <button id="dCoastal">Sample coastal flood warning</button>
+        <button id="dMix">Sample mix of watches/warnings</button>
         <button id="dIce">Sample icy roads</button>
       </div>
     </div>
@@ -157,6 +158,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 #crawl .w.warning{background:#ff3b3b;color:#fff}
 #crawl .w.watch{background:var(--crash);color:#1a1400}
 #crawl .w.pa{background:#fff;color:#07111d}
+.wxchip{display:inline-block;padding:2px 9px;border-radius:4px}
 #crawl .w.pa.amber{background:#ffb000;color:#1a1000}
 #crawl .w.pa.silver{background:#c9d3dd;color:#07111d}
 #crawl .w.pa.blue{background:#2f7bff;color:#fff}
@@ -180,6 +182,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 .lbl.bridge{color:#ffcf99;font:600 11px Inter,sans-serif}
 .lbl.bridge::before{content:"";display:inline-block;width:12px;height:4px;border:2px solid #ffcf99;border-width:2px 0;margin-right:4px;vertical-align:1px}
 #map.z-low .lbl.minor,#map.z-low .lbl.bridge{display:none}
+#map.z-mid .lbl.tiny{display:none}
 #map.tt .lbl.town{display:none}
 #map:not(.z-low) .cty{display:none}
 #map.z-mid .lbl.minor{font-size:11px}
@@ -193,10 +196,12 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 <script src="counties.js"></script>
 <script src="roads.js"></script>
 <script src="labels.js"></script>
+<script src="roads-full.js"></script>
+<script src="places-full.js"></script>
 <script>
 {
 const MI = 1609.344;
-const OVERVIEW = [[37.88,-76.42],[39.75,-75.02]];
+const OVERVIEW = [[37.05,-76.30],[39.85,-74.98]];   // the whole Delmarva peninsula
 const COLORS = {medical:'#ff5c8a', fire:'#ff7a1a', crash:'#ffd23f', other:'#4fb3e8'};
 let cfg = {zoom_radius_miles:5, rotate_2_to_5:60, rotate_6_to_9:45, rotate_10_plus:30,
            clear_after_under_control:30, clear_after_traffic_impact:180};
@@ -241,6 +246,7 @@ if (typeof ROADS !== 'undefined') {
     if (n === '1') return lon > -75.9 ? 'DE 1' : 'US 1';
     if (US.has(n)) return 'US ' + n;
     if (/^\d+$/.test(n) && lat > 39.3 && lon > -75.5) return 'NJ ' + n;
+    if (/^\d+$/.test(n) && lat < 38.03) return 'VA ' + n;
     if (/^\d+$/.test(n)) return (lon > -75.79 && lat > 38.45 ? 'DE ' : 'MD ') + n;
     return n;
   };
@@ -248,21 +254,54 @@ if (typeof ROADS !== 'undefined') {
   for (const [major, name, pts] of ROADS) {
     if (!name || pts.length < 6) continue;
     const mid = L.latLng(pts[pts.length >> 1]);
-    if (mid.lat > 39.62 || mid.lng < -76.5 || mid.lng > -74.95) continue;   // label Delmarva-area roads only
+    if (mid.lat > 39.86 || mid.lng < -76.5 || mid.lng > -74.95) continue;   // label Delmarva-area roads only
     const rn = routeName(name, mid.lat, mid.lng);
     if (placed.some(q => q.n === rn && q.p.distanceTo(mid) < 22000)) continue;
-    const onShore = mid.lng > -76.45 && mid.lat < 39.5;
+    const onShore = mid.lng > -76.45 && mid.lat < 39.86;
     const label = NAMES[rn] && onShore && !placed.some(q => q.n === rn && q.named) ? `${rn} · ${NAMES[rn]}` : rn;
     placed.push({n:rn, p:mid, named:label !== rn});
     L.tooltip({permanent:true, direction:'center', className:'rt' + (major ? ' maj' : '')})
       .setContent(esc(label)).setLatLng(mid).addTo(roadLabels);
   }
 }
-tiles.once('tileload', () => { map.removeLayer(roadLayer); map.removeLayer(roadLabels); });
+// Every numbered route and highway on the peninsula, plus the main local roads (OpenStreetMap, built on
+// the server by tools/build_osm.py). Drawn on a canvas so thousands of roads stay quick.
+// Classes: 0 interstate/freeway, 1 US/primary, 2 state/secondary, 3 local connector.
+const fullRoads = L.layerGroup(), fullRoadLabels = L.layerGroup();
+if (typeof ROADS_FULL !== 'undefined' && ROADS_FULL.length) {
+  const cv = L.canvas({padding:.3});
+  const W = [[6.5, 3], [5.5, 2.4], [4.2, 1.7], [3, 1.1]], C = ['#ffffff', '#dfe8f1', '#b7c9da', '#8fa6bc'];
+  const groups = [L.layerGroup(), L.layerGroup(), L.layerGroup(), L.layerGroup()];
+  for (const [k, ref, , pts] of ROADS_FULL) {
+    L.polyline(pts, {renderer:cv, color:'#0b1726', weight:W[k][0], opacity:.85, interactive:false}).addTo(groups[k]);
+    L.polyline(pts, {renderer:cv, color:C[k], weight:W[k][1], opacity:k > 2 ? .6 : .8, interactive:false}).addTo(groups[k]);
+  }
+  // route numbers along each numbered road, about every 15 km
+  const placedRef = [];
+  for (const [k, ref, , pts] of ROADS_FULL) {
+    if (!ref || k > 2 || pts.length < 2) continue;
+    const r = ref.split(';')[0].replace(/^I /, 'I-');
+    const mid = L.latLng(pts[pts.length >> 1]);
+    if (placedRef.some(q => q.r === r && q.p.distanceTo(mid) < 15000)) continue;
+    placedRef.push({r, p:mid});
+    L.tooltip({permanent:true, direction:'center', className:'rt' + (k < 2 ? ' maj' : '')}).setContent(esc(r)).setLatLng(mid).addTo(fullRoadLabels);
+  }
+  map.removeLayer(roadLayer); map.removeLayer(roadLabels);     // the full set replaces the rough one
+  map.attributionControl.addAttribution('Roads &amp; towns &copy; OpenStreetMap contributors');
+  fullRoads.addTo(map); fullRoadLabels.addTo(map);
+  const showByZoom = () => { const z = map.getZoom();
+    groups.forEach((g, k) => { const on = k <= 1 || (k === 2 && z >= 8.5) || (k === 3 && z >= 10);
+      if (on && !fullRoads.hasLayer(g)) fullRoads.addLayer(g); if (!on && fullRoads.hasLayer(g)) fullRoads.removeLayer(g); });
+    if (z >= 9 && !map.hasLayer(fullRoadLabels) && map.hasLayer(fullRoads)) fullRoadLabels.addTo(map);
+    if (z < 9 && map.hasLayer(fullRoadLabels)) map.removeLayer(fullRoadLabels); };
+  map.on('zoomend', showByZoom); showByZoom();
+}
+const hideOwnRoads = () => { [roadLayer, roadLabels, fullRoads, fullRoadLabels].forEach(l => map.removeLayer(l)); };
+tiles.once('tileload', hideOwnRoads);
 // street names from the tile service when zoomed in close (only when running on your computer)
 // zoomed in close: switch to the CARTO style that includes street names
 const streetNames = L.tileLayer('', tileOpts);
-streetNames.once('tileload', () => { map.removeLayer(roadLayer); map.removeLayer(roadLabels); });
+streetNames.once('tileload', hideOwnRoads);
 function useCarto(key) {
   if (!key || cfg.tomtom_api_key) return;
   tiles.setUrl(cartoUrl('dark_nolabels', key)).addTo(map).bringToBack();
@@ -296,6 +335,12 @@ if (typeof LABELS !== 'undefined') {
   const lbl = (ll, cls, text) => L.marker(ll, {pane:'labelPane', interactive:false, keyboard:false,
     icon:L.divIcon({className:'', html:`<div class="lbl ${cls}">${esc(text)}</div>`, iconSize:[0,0]})}).addTo(map);
   for (const [n, la, lo, major] of LABELS.towns) lbl([la, lo], 'town ' + (major ? 'major' : 'minor'), n);
+  // every other city, town and village on the peninsula (OpenStreetMap); villages only when zoomed in
+  if (typeof PLACES_FULL !== 'undefined') {
+    const near = (la, lo) => LABELS.towns.some(t => Math.abs(t[1] - la) < .02 && Math.abs(t[2] - lo) < .025);
+    for (const [n, la, lo, rank] of PLACES_FULL)
+      if (!near(la, lo)) lbl([la, lo], 'town ' + (rank >= 2 ? 'major' : rank === 1 ? 'minor' : 'minor tiny'), n);
+  }
   const bigWater = /Bay$|Ocean|Sound$|Choptank River$|Nanticoke/;
   for (const [n, la, lo] of LABELS.water) lbl([la, lo], 'water' + (bigWater.test(n) ? '' : ' minor'), n);
   for (const [n, la, lo] of LABELS.bridges) lbl([la, lo], 'bridge', n);
@@ -308,7 +353,7 @@ map.on('zoomend', zoomClass); zoomClass();
 const legend = L.control({position:'bottomleft'});
 legend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.innerHTML =
   '<div><i style="background:#3ddc84"></i>Traffic moving (50+ mph)</div><div><i style="background:#ffd23f"></i>Slow (30–49 mph)</div><div><i style="background:#ff3b3b"></i>Heavy (under 30 mph)</div>' +
-  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="box" style="background:#ffd23f55;border:1.5px solid #ffd23f"></i>Watch (weather, coastal flood)</div><div><i class="box" style="background:#ff3b3b55;border:1.5px solid #ff3b3b"></i>Warning (weather, coastal flood)</div>' +
+  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div id="wxLegend"></div>' +
   '<div class="credit" id="musicCredit"></div>';
   return d; };
 legend.addTo(map);
@@ -355,16 +400,58 @@ function drawTraffic(speeds) {
   }
 }
 
-// ---------- NWS watches (yellow) and warnings (red) ----------
+// ---------- NWS watches and warnings, each type in its own color ----------
+// Colors follow the National Weather Service's hazard map colors. Warnings are solid outlines,
+// watches are dashed. Anything not listed falls back to red (warning) or yellow (watch).
+const WX_COLORS = {
+  'Tornado Warning':'#ff0000', 'Tornado Watch':'#ffff00', 'Extreme Wind Warning':'#ff8c00',
+  'Severe Thunderstorm Warning':'#ffa500', 'Severe Thunderstorm Watch':'#db7093',
+  'Flash Flood Warning':'#8b0000', 'Flash Flood Emergency':'#8b0000', 'Flash Flood Watch':'#2e8b57',
+  'Flood Warning':'#00ff00', 'Flood Watch':'#2e8b57',
+  'Coastal Flood Warning':'#228b22', 'Coastal Flood Watch':'#66cdaa',
+  'Storm Surge Warning':'#b524f7', 'Storm Surge Watch':'#db7ff7',
+  'Hurricane Warning':'#dc143c', 'Hurricane Watch':'#ff00ff',
+  'Tropical Storm Warning':'#b22222', 'Tropical Storm Watch':'#f08080',
+  'Hurricane Force Wind Warning':'#cd5c5c', 'Hurricane Force Wind Watch':'#9932cc',
+  'High Wind Warning':'#daa520', 'High Wind Watch':'#b8860b',
+  'Winter Storm Warning':'#ff69b4', 'Winter Storm Watch':'#4682b4',
+  'Blizzard Warning':'#ff4500', 'Ice Storm Warning':'#8b008b',
+  'Lake Effect Snow Warning':'#008b8b',
+  'Extreme Cold Warning':'#0000ff', 'Extreme Cold Watch':'#5f9ea0',
+  'Wind Chill Warning':'#b0c4de', 'Wind Chill Watch':'#5f9ea0',
+  'Freeze Warning':'#483d8b', 'Freeze Watch':'#00ffff', 'Hard Freeze Warning':'#9400d3', 'Hard Freeze Watch':'#4169e1',
+  'Extreme Heat Warning':'#c71585', 'Extreme Heat Watch':'#800000',
+  'Excessive Heat Warning':'#c71585', 'Excessive Heat Watch':'#800000',
+  'Red Flag Warning':'#ff1493', 'Fire Weather Watch':'#ffdead', 'Fire Warning':'#a0522d',
+  'Dense Fog Warning':'#708090', 'High Surf Warning':'#228b22',
+  'Gale Warning':'#dda0dd', 'Gale Watch':'#ffc0cb', 'Storm Warning':'#9400d3', 'Storm Watch':'#ffe4b5',
+  'Special Marine Warning':'#ffa500', 'Heavy Freezing Spray Warning':'#00bfff', 'Heavy Freezing Spray Watch':'#bc8f8f',
+  'Tsunami Warning':'#fd6347', 'Tsunami Watch':'#ff00ff', 'Dust Storm Warning':'#ffe4c4',
+};
+const wxColor = a => WX_COLORS[a.event] || (a.kind === 'warning' ? '#ff3b3b' : '#ffd23f');
+// dark text on light badges, white text on dark ones
+const inkOn = hex => { const n = parseInt(hex.slice(1), 16), r = n >> 16, g = n >> 8 & 255, b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#07111d' : '#fff'; };
+const wxWhere = a => a.marine ? (a.where || 'Bay waters')
+  : `${(a.counties || []).join(', ')} ${(a.counties || []).length === 1 ? 'County' : 'Counties'}`;
+
 const alertLayer = L.layerGroup().addTo(map);
 function drawAlerts(alerts) {
   alertLayer.clearLayers();
+  const keyed = new Map();
   for (const a of alerts || []) {
-    const c = a.kind === 'warning' ? '#ff3b3b' : '#ffd23f';
-    const style = {pane:'alertPane', color:c, weight:2, fillColor:c, fillOpacity:a.kind === 'warning' ? .22 : .14, dashArray:a.kind === 'watch' ? '6 4' : null};
+    const c = wxColor(a);
+    keyed.set(a.event, a);
+    const style = {pane:'alertPane', color:c, weight:a.kind === 'warning' ? 2.5 : 2, fillColor:c,
+                   fillOpacity:a.kind === 'warning' ? .22 : .12, dashArray:a.kind === 'watch' ? '6 4' : null};
     for (const g of a.shapes || []) L.geoJSON(g, {style:() => style, interactive:false}).addTo(alertLayer);
     for (const rings of a.rings || []) L.polygon(rings, {...style, interactive:false}).addTo(alertLayer);
   }
+  // legend lists only the watches and warnings in effect right now, warnings first
+  const lg = document.getElementById('wxLegend');
+  if (lg) lg.innerHTML = [...keyed.values()].sort((x, y) => (y.kind === 'warning') - (x.kind === 'warning'))
+    .map(a => { const c = wxColor(a);
+      return `<div><i class="box" style="background:${c}44;border:1.5px ${a.kind === 'watch' ? 'dashed' : 'solid'} ${c}"></i>${esc(a.event)}</div>`; }).join('');
 }
 
 // ---------- bottom crawl ----------
@@ -376,7 +463,8 @@ const fmtEnd = t => t ? new Date(t).toLocaleTimeString('en-US', {hour:'numeric',
 function drawCrawl(cond, sample) {
   const pub = cond.public_alerts || [];
   const wx = cond.alerts || [];
-  const wxItem = a => `<span><b class="w ${a.kind === 'warning' ? 'warning' : 'watch'}">${esc(a.event)}</b> ${esc(a.counties.join(', '))}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`;
+  const wxItem = a => { const c = wxColor(a);
+    return `<span><b class="w" style="background:${c};color:${inkOn(c)}">${esc(a.event)}</b> ${esc(a.marine ? (a.where || 'Bay waters') : (a.counties || []).join(', '))}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`; };
   const pubItem = a => `<span><b class="w pa ${esc(a.kind)}">${esc(a.title)}</b> ${esc(String(a.text || '').replace(new RegExp('^' + a.title + '[:\\s-]*', 'i'), ''))}</span>`;
   let items, label = 'Weather', mode = '';
   if (pub.length) {
@@ -573,8 +661,8 @@ function showArea() {
   map.flyToBounds(b, {duration:1.6, padding:[40, 40], paddingTopLeft:[40, 150], maxZoom:11});
   const kind = a.kind === 'warning' ? 'Warning' : 'Watch';
   areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:280, className:'areaPop'}).setLatLng(b.getCenter())
-    .setContent(`<h3 style="color:${a.kind === 'warning' ? '#ff6b6b' : '#ffd23f'}">${esc(a.event)}</h3>
-      <div class="where">${esc((a.counties || []).join(', '))} ${a.counties && a.counties.length === 1 ? 'County' : 'Counties'}</div>
+    .setContent(`<h3><span class="wxchip" style="background:${wxColor(a)};color:${inkOn(wxColor(a))}">${esc(a.event)}</span></h3>
+      <div class="where">${esc(wxWhere(a))}</div>
       ${a.ends ? `<div class="meta">${kind} in effect until ${esc(fmtEnd(a.ends))}</div>` : ''}
       ${a.headline ? `<div class="det">${esc(a.headline)}</div>` : ''}`);
   setTimeout(() => showingArea && areaPopup.openOn(map), 1000);
@@ -825,6 +913,18 @@ function startDemo() {
     shapes:[{type:'Polygon', coordinates:[[[-76.35,38.20],[-75.95,38.15],[-75.75,37.95],[-76.05,37.92],[-76.35,38.20]]]}]};
   document.getElementById('dCoastal').onclick = e => demoToggle(e.currentTarget,
     () => demoCond.alerts.push(COASTAL), () => demoCond.alerts = demoCond.alerts.filter(a => a !== COASTAL));
+  const ringsOf = n => (typeof COUNTIES !== 'undefined' ? COUNTIES.find(c => c.n === n)?.r : null) || [];
+  const MIX = [
+    {event:'Flood Watch', kind:'watch', counties:['Wicomico'], ends:Date.now() + 20 * 3600e3, rings:ringsOf('Wicomico'),
+     headline:'Sample only. Flood Watch: heavy rain may cause flooding of low-lying and poor drainage areas.'},
+    {event:'High Wind Warning', kind:'warning', counties:['Kent'], ends:Date.now() + 10 * 3600e3, rings:ringsOf('Kent'),
+     headline:'Sample only. High Wind Warning: west winds 25 to 35 mph with gusts up to 60 mph.'},
+    {event:'Gale Warning', kind:'warning', marine:true, counties:[], where:'Chesapeake Bay from Sandy Point to North Beach',
+     ends:Date.now() + 12 * 3600e3, headline:'Sample only. Gale Warning: northwest winds 25 to 30 knots with gusts up to 40 knots.',
+     shapes:[{type:'Polygon', coordinates:[[[-76.42,38.99],[-76.33,38.99],[-76.38,38.70],[-76.50,38.70],[-76.42,38.99]]]}]},
+  ];
+  document.getElementById('dMix').onclick = e => demoToggle(e.currentTarget,
+    () => demoCond.alerts.push(...MIX), () => demoCond.alerts = demoCond.alerts.filter(a => !MIX.includes(a)));
   document.getElementById('dTornado').onclick = e => demoToggle(e.currentTarget,
     () => demoCond.alerts.push(TORNADO), () => demoCond.alerts = demoCond.alerts.filter(a => a !== TORNADO));
   setInterval(() => demoPush(), 1000);

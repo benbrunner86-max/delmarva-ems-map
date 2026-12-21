@@ -8,7 +8,9 @@ Two upload formats are accepted, so the same calls that feed OpenMHz can also be
                                                          "uploadServer": "https://<map>/openmhz")
 
 Both need the upload key (UPLOAD_KEY in /etc/delmarva-ems.env). Only Fire/EMS talkgroups in the
-seven counties are kept; everything else is dropped without being stored or transcribed.
+14 Delmarva counties (Maryland's Eastern Shore, all of Delaware, Virginia's Eastern Shore) are kept;
+everything else is dropped without being stored or transcribed. Delaware's statewide radio system
+(DelSWIN) and the county systems are sorted by the county named in the talkgroup's label.
 """
 from __future__ import annotations
 
@@ -25,7 +27,18 @@ from aiohttp import web
 from scanmap.sources import OPENMHZ_DEFAULT, Transmission, _FIRE_TG, _NOT_FIRE
 
 log = logging.getLogger(__name__)
-COUNTIES = ("Talbot", "Queen Anne's", "Wicomico", "Somerset", "Kent", "Dorchester", "Caroline")
+# words in a talkgroup label or system name -> county (checked in this order)
+_LABEL_COUNTY = [
+    (("new castle", "newcastle", "ncc ", "nccfd", "wilmington", "wilm "), "New Castle"),
+    (("sussex", "suss ", "scems", "seaford", "rehoboth", "lewes", "georgetown de"), "Sussex"),
+    (("kent de", "kent co de", "kentde", "kent center", "kent cnty de", "dover", "kc de"), "Kent (DE)"),
+    (("accomack", "chincoteague"), "Accomack"), (("northampton",), "Northampton"),
+    (("worcester", "ocean city", "ocfd", "snow hill"), "Worcester"), (("cecil", "elkton"), "Cecil"),
+    (("queen anne", "qac", "qa co"), "Queen Anne's"), (("talbot",), "Talbot"), (("caroline",), "Caroline"),
+    (("dorchester", "cambridge"), "Dorchester"), (("wicomico", "salisbury", "wic "), "Wicomico"),
+    (("somerset", "crisfield"), "Somerset"),
+]
+_DELAWARE = ("delaware", "delswin", "dswn", " de ", "-de ", "(de)")
 AUDIO_EXT = {".m4a", ".mp3", ".wav", ".aac", ".ogg", ".opus", ".flac"}
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -56,15 +69,14 @@ class CallUploads:
     def _county(self, tg: int | None, label: str = "", system: str = "") -> str | None:
         if tg is not None and tg in self.tg:
             return self.tg[tg]
-        text = f" {label} {system} ".lower()
+        text = f" {label} {system} ".lower().replace("'", "")
         if not any(w in text for w in _FIRE_TG) or any(w in text for w in _NOT_FIRE):
             return None
-        for c in COUNTIES:
-            short = c.lower().replace("'", "").split()[0]          # "queen", "talbot", ...
-            if c.lower() in text or short in text.replace("'", ""):
-                return c
-        if "wic" in text or "salisbury" in text:
-            return "Wicomico"
+        for words, county in _LABEL_COUNTY:
+            if any(w.replace("'", "") in text for w in words):
+                return county
+        if " kent " in text or "kent " in text:                 # Kent, MD or Kent, DE
+            return "Kent (DE)" if any(w in text for w in _DELAWARE) else "Kent"
         return None
 
     async def _read(self, request) -> tuple[dict, bytes | None, str]:

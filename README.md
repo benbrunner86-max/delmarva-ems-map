@@ -1,8 +1,11 @@
-# Delmarva EMS Incident Map
+# Delmarva Incidents Now
 
-This bot listens to Fire/EMS dispatch for Talbot, Queen Anne's, Caroline, Kent, Dorchester,
-Wicomico and Somerset counties. It turns each transmission into text and puts every call
-on a live map of Delmarva.
+A live incident map of the whole Delmarva peninsula: Maryland's nine Eastern Shore counties
+(Cecil, Kent, Queen Anne's, Caroline, Talbot, Dorchester, Wicomico, Somerset, Worcester),
+Delaware's three (New Castle, Kent, Sussex) and Virginia's two (Accomack, Northampton).
+It uses incident reports only, never news stories: Fire/EMS radio it receives, CHART (Maryland)
+and DelDOT (Delaware) road incidents, fire company run logs and call logs, TomTom crash reports,
+and official NWS and missing-person alerts.
 
 ## Running it in the cloud (free, 24/7)
 
@@ -55,7 +58,7 @@ radio audio ──► split into transmissions ──► Whisper (speech → tex
    ```
 3. Open http://localhost:8080.
 
-## Real audio — option A: your own receiver (free, covers all 7 counties)
+## Real audio — option A: your own receiver (free)
 
 All seven counties dispatch on Maryland's statewide FiRST P25 radio system.
 
@@ -103,10 +106,11 @@ for Somerset.
 - **Weather crawl:** the bar along the bottom shows the current temperature for two towns in each
   county, from Open-Meteo (free, no key). It updates every 10 minutes.
 - **Watches and warnings:** these come from the National Weather Service (api.weather.gov) and are
-  checked every minute. Only watches and warnings for the 7 counties are shown. Watches are
-  drawn in yellow over the affected counties. Warnings are drawn in red, using the storm
-  polygon when NWS gives one. Both are also listed at the front of the crawl. Advisories
-  aren't shown.
+  checked every minute. Every watch and warning for the 14 counties is shown, plus marine ones
+  for the bays, sounds and ocean waters beside them. Each type has its own color (the NWS hazard
+  colors: tornado red, severe thunderstorm orange, flood green, winter storm pink…). Warnings are
+  solid outlines, using the storm polygon when NWS gives one; watches are dashed. The legend lists
+  the ones in effect. Advisories aren't shown.
 - **What the crawl shows:**
   1. If an AMBER, Silver, Blue, Purple or other public safety alert is active, the crawl
      shows only that alert until it's cleared. A Tornado Warning is the one exception and
@@ -170,5 +174,5 @@ The Broadcastify license also doesn't allow public redistribution of their audio
 - `scanmap/extractor.py`: AI or keyword reading of each transmission
 - `scanmap/geocoder.py`: address to map point (OpenStreetMap)
 - `scanmap/incidents.py`: open calls and clearing rules
-- `scanmap/places.py`: town list for all 7 counties
+- `scanmap/places.py`: town list for all 14 counties (plus every OSM town once `tools/build_osm.py` has run)
 - `web/index.html`: the map

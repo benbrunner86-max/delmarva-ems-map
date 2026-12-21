@@ -1,4 +1,4 @@
-"""Approximate town centers for the covered counties.
+"""Approximate town centers for all 14 Delmarva counties (MD, DE and VA).
 
 Used to (1) bias geocoding, (2) fall back to a town-level pin when a street
 address can't be resolved, and (3) give Whisper a vocabulary of local names.
@@ -58,12 +58,85 @@ TOWNS = {
         "Mount Vernon": (38.230, -75.840), "Fairmount": (38.110, -75.800),
         "Smith Island": (37.990, -76.030),
     },
+    "Cecil": {
+        "Elkton": (39.607, -75.833), "North East": (39.600, -75.941), "Rising Sun": (39.698, -76.063),
+        "Perryville": (39.560, -76.072), "Port Deposit": (39.604, -76.116), "Chesapeake City": (39.528, -75.811),
+        "Cecilton": (39.404, -75.871), "Charlestown": (39.574, -75.979), "Conowingo": (39.680, -76.155),
+        "Earleville": (39.427, -75.932), "Warwick": (39.418, -75.776), "Colora": (39.669, -76.096),
+        "Calvert": (39.700, -75.975), "Childs": (39.645, -75.865), "Fair Hill": (39.700, -75.860),
+    },
+    "Worcester": {
+        "Snow Hill": (38.177, -75.393), "Ocean City": (38.337, -75.085), "Berlin": (38.323, -75.218),
+        "Pocomoke City": (38.076, -75.568), "Ocean Pines": (38.395, -75.151), "West Ocean City": (38.332, -75.106),
+        "Bishopville": (38.443, -75.187), "Girdletree": (38.094, -75.392), "Stockton": (38.047, -75.410),
+        "Newark": (38.255, -75.289), "Showell": (38.401, -75.213), "Whaleyville": (38.396, -75.290),
+        "Public Landing": (38.150, -75.290),
+    },
+    "New Castle": {
+        "Wilmington": (39.739, -75.540), "Newark": (39.684, -75.750), "New Castle": (39.662, -75.566),
+        "Middletown": (39.450, -75.716), "Bear": (39.629, -75.658), "Hockessin": (39.788, -75.697),
+        "Claymont": (39.801, -75.460), "Delaware City": (39.578, -75.589), "Odessa": (39.457, -75.662),
+        "Townsend": (39.395, -75.692), "Glasgow": (39.605, -75.745), "Newport": (39.714, -75.609),
+        "Elsmere": (39.739, -75.598), "Pike Creek": (39.731, -75.704), "Brookside": (39.667, -75.727),
+        "Wilmington Manor": (39.687, -75.584), "Christiana": (39.665, -75.659), "Port Penn": (39.516, -75.577),
+        "St. Georges": (39.555, -75.651), "Arden": (39.809, -75.487), "Greenville": (39.779, -75.598),
+    },
+    "Kent (DE)": {
+        "Dover": (39.158, -75.524), "Smyrna": (39.300, -75.605), "Milford": (38.913, -75.428),
+        "Camden": (39.113, -75.542), "Wyoming": (39.118, -75.559), "Harrington": (38.924, -75.578),
+        "Felton": (39.008, -75.578), "Clayton": (39.290, -75.634), "Frederica": (39.009, -75.466),
+        "Magnolia": (39.073, -75.477), "Hartly": (39.169, -75.713), "Kenton": (39.228, -75.666),
+        "Leipsic": (39.244, -75.518), "Cheswold": (39.219, -75.585), "Houston": (38.917, -75.506),
+        "Bowers Beach": (39.058, -75.400), "Little Creek": (39.166, -75.449), "Marydel (DE)": (39.112, -75.746),
+        "Dover AFB": (39.130, -75.466), "Rising Sun-Lebanon": (39.100, -75.507),
+    },
+    "Sussex": {
+        "Georgetown": (38.690, -75.386), "Lewes": (38.775, -75.139), "Rehoboth Beach": (38.721, -75.076),
+        "Seaford": (38.641, -75.611), "Laurel": (38.557, -75.572), "Millsboro": (38.592, -75.291),
+        "Milton": (38.778, -75.310), "Bridgeville": (38.743, -75.605), "Selbyville": (38.460, -75.221),
+        "Dewey Beach": (38.693, -75.075), "Bethany Beach": (38.540, -75.055), "Fenwick Island": (38.462, -75.051),
+        "Ocean View": (38.545, -75.089), "Millville": (38.548, -75.121), "Long Neck": (38.620, -75.151),
+        "Blades": (38.636, -75.609), "Greenwood": (38.807, -75.591), "Ellendale": (38.807, -75.425),
+        "Frankford": (38.521, -75.234), "Dagsboro": (38.549, -75.246), "Slaughter Beach": (38.913, -75.306),
+        "Harbeson": (38.723, -75.276), "Lincoln": (38.866, -75.413), "Gumboro": (38.468, -75.384),
+        "Delmar (DE)": (38.457, -75.577), "Bethel": (38.574, -75.620), "Angola": (38.665, -75.170),
+    },
+    "Accomack": {
+        "Accomac": (37.719, -75.666), "Chincoteague": (37.933, -75.379), "Onancock": (37.712, -75.749),
+        "Parksley": (37.787, -75.653), "Onley": (37.692, -75.712), "Bloxom": (37.829, -75.621),
+        "Tangier": (37.825, -75.993), "Wachapreague": (37.606, -75.687), "Saxis": (37.922, -75.724),
+        "New Church": (37.980, -75.534), "Wallops Island": (37.940, -75.466), "Melfa": (37.650, -75.741),
+        "Painter": (37.584, -75.782), "Keller": (37.620, -75.764), "Atlantic": (37.901, -75.504),
+        "Temperanceville": (37.893, -75.549), "Oak Hall": (37.955, -75.557), "Belle Haven": (37.555, -75.827),
+        "Hallwood": (37.877, -75.590), "Greenbackville": (38.000, -75.385),
+    },
+    "Northampton": {
+        "Eastville": (37.353, -75.946), "Cape Charles": (37.264, -76.018), "Exmore": (37.532, -75.829),
+        "Nassawadox": (37.473, -75.857), "Cheriton": (37.290, -75.965), "Machipongo": (37.405, -75.896),
+        "Oyster": (37.288, -75.924), "Willis Wharf": (37.517, -75.807), "Bayview": (37.330, -75.983),
+        "Kiptopeke": (37.167, -75.990),
+    },
 }
 
 COUNTIES = list(TOWNS)
 
-# Roughly the Delmarva peninsula, used to keep geocoding results local.
-DELMARVA_BOUNDS = {"south": 37.85, "west": -76.50, "north": 39.85, "east": -75.00}
+# Extra towns and villages from OpenStreetMap, written by tools/build_osm.py on the server.
+# A name found there that is not listed above is added to its county.
+try:
+    import json as _json
+    from pathlib import Path as _Path
+    _osm = _Path(__file__).with_name("places_osm.json")
+    if _osm.exists():
+        for _c, _ts in _json.loads(_osm.read_text()).items():
+            if _c in TOWNS:
+                for _n, _ll in _ts.items():
+                    TOWNS[_c].setdefault(_n, tuple(_ll))
+except Exception:      # a bad file must never stop the bot
+    pass
+
+# The whole Delmarva peninsula, used to keep geocoding results local.
+DELMARVA_BOUNDS = {"south": 37.05, "west": -76.45, "north": 39.85, "east": -74.98}
+
 
 
 def town_lookup(town: str | None, county: str | None):
@@ -93,8 +166,8 @@ def vocabulary(county: str | None = None) -> str:
     names = []
     for c in ([county] if county in TOWNS else COUNTIES):
         names.extend(TOWNS[c])
-    extra = ("Route 50, Route 13, Route 301, Route 404, Route 213, Route 16, Route 331, "
+    extra = ("Route 50, Route 13, Route 301, Route 404, Route 213, Route 16, Route 331, Route 1, Route 113, Route 9, Route 40, "
              "Medic, Ambo, Engine, Squad, Rescue, Tanker, Brush, Chief, MVA, "
              "unresponsive, difficulty breathing, chest pain, fall, structure fire, "
              "under control, in service, transporting, en route, on scene")
-    return f"EMS dispatch, Maryland Eastern Shore. {', '.join(names)}. {extra}."
+    return f"EMS dispatch, Delmarva Peninsula. {', '.join(names)}. {extra}."

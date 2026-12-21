@@ -197,8 +197,8 @@ def _chart_parts(rep: Report) -> dict:
     road, _, cross = re.split(r"\s+(?:AT|@)\s+", where, maxsplit=1)[0], None, ""
     m = re.split(r"\s+(?:AT|@)\s+", where, maxsplit=1)
     road, cross = (m[0], m[1]) if len(m) == 2 else (where, "")
-    road = road.title().replace("Us ", "US ").replace("Md ", "MD ").replace("I-", "I-")
-    cross = cross.title().replace("Us ", "US ").replace("Md ", "MD ")
+    fix = lambda x: re.sub(r"\b(Us|Md|De|Va|Sr)[ -](\d)", lambda m: m.group(1).upper() + " " + m.group(2), x.title())
+    road, cross = fix(road), fix(cross)
     resp = []
     for p in f.get("responders") or []:
         for k, label in _RESPONDERS:
@@ -238,6 +238,8 @@ async def handle_chart(rep: Report, board: IncidentBoard):
                    default=None)
         if best and best[0] < 0.12:
             inc.town = best[1]
+        elif (rep.fields or {}).get("town"):             # DelDOT gives the town
+            inc.town = rep.fields["town"].title()
     except Exception:
         pass
     await board.add(inc, rep.text)

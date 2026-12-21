@@ -81,14 +81,6 @@ feeds:
   run_logs:
     - {name: "St. Michaels FD", url: "https://www.stmichaelsfd.org/incidents", county: Talbot}
 
-  # Local news headlines (RSS). Only recent items that sound like an emergency are used.
-  news:
-    enabled: true
-    max_age_minutes: 120
-    feeds:
-      - {name: "WBOC", url: "https://www.wboc.com/search/?f=rss&t=article&c=news/local&l=50&s=start_time&sd=desc"}
-      - {name: "Salisbury News", url: "https://sbynews.com/feed"}
-
   # Facebook — public posts from the Pages you list. Needs a Meta developer app approved for
   # "Page Public Content Access" (developers.facebook.com). Groups and personal profiles
   # can't be read through Meta's API.
@@ -99,8 +91,6 @@ feeds:
       # Find a Page's ID under its About -> Page transparency, or in Meta's Graph API Explorer.
       # Pages Ben wants once Meta approves the app (fill in each Page's numeric ID):
       # - {id: "MD.MCMUP", name: "MD Center for Missing Persons", alerts: true}
-      # - {id: "", name: "Eastern Shore Undercover", county: ""}
-      # - {id: "", name: "Shore News Beacon", county: ""}
       # - {id: "", name: "Rescue Fire Company", county: "Talbot"}
       # - {id: "", name: "Talbot EMS Fire Breaking News", county: "Talbot"}
       # - {id: "1234567890", name: "Easton Volunteer Fire Department", county: "Talbot"}
@@ -111,8 +101,6 @@ feeds:
   # pay-per-use credits (console.x.com); paste its Bearer Token with: sudo bash set-key.sh -> 6.
   x:
     accounts:
-      - {username: shorenewsbeacon, name: "Shore News Beacon"}
-      - {username: ShoreUndercover, name: "Eastern Shore Undercover"}
       # Maryland State Police missing-persons center: AMBER / Silver / Purple alerts in full
       - {username: mcmup_msp, name: "MD Center for Missing Persons", alerts: true}
 

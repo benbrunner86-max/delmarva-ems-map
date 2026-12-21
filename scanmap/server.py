@@ -124,6 +124,13 @@ class LiveServer:
     async def index(self, request):
         return web.FileResponse(WEB_DIR / "index.html")
 
+    @staticmethod
+    async def _optional_js(name: str):
+        f = WEB_DIR / name
+        if f.exists():
+            return web.FileResponse(f, headers={"Cache-Control": "max-age=3600"})
+        return web.Response(text="// not built yet: run tools/build_osm.py\n", content_type="application/javascript")
+
     async def start(self, host: str, port: int, uploads=None):
         app = web.Application(client_max_size=10 * 1024 * 1024, middlewares=[self.public_gate])
         if uploads is not None:
@@ -137,6 +144,8 @@ class LiveServer:
         app.router.add_get("/counties.js", lambda r: web.FileResponse(WEB_DIR / "counties.js"))
         app.router.add_get("/roads.js", lambda r: web.FileResponse(WEB_DIR / "roads.js"))
         app.router.add_get("/labels.js", lambda r: web.FileResponse(WEB_DIR / "labels.js"))
+        for js in ("roads-full.js", "places-full.js"):      # built on the server by tools/build_osm.py
+            app.router.add_get(f"/{js}", lambda r, js=js: self._optional_js(js))
         pre = "/public/{token}"
         app.router.add_get(pre, lambda r: web.HTTPFound(r.path + "/"))
         app.router.add_get(pre + "/", self.index)
@@ -147,6 +156,8 @@ class LiveServer:
         app.router.add_get(pre + "/music/{name}", self.public_music)
         for js in ("counties.js", "roads.js", "labels.js"):
             app.router.add_get(f"{pre}/{js}", lambda r, js=js: web.FileResponse(WEB_DIR / js))
+        for js in ("roads-full.js", "places-full.js"):
+            app.router.add_get(f"{pre}/{js}", lambda r, js=js: self._optional_js(js))
         runner = web.AppRunner(app)
         await runner.setup()
         await web.TCPSite(runner, host, port).start()

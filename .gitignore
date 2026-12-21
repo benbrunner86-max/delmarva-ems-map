@@ -3,3 +3,6 @@ __pycache__/
 tr_captures/
 venv/
 .env
+web/roads-full.js
+web/places-full.js
+scanmap/places_osm.json

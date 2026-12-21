@@ -4,7 +4,7 @@ Where the details come from:
 - National Weather Service: AMBER ("Child Abduction Emergency") and Blue Alerts sent over the
   Emergency Alert System, with their full text (read in conditions.py).
 - CHART highway message signs (read in conditions.py).
-- News coverage found with Google News searches (feeds offered for personal feed readers). The AI
+- Posts from the Maryland Center for Missing Persons on X (when an X token is set). The AI
   reader pulls out the person, description, last-seen place and time, vehicle, plate and who to
   call, and notices when an alert is canceled or the person is found.
 
@@ -24,12 +24,14 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-# Maryland's Eastern Shore: the nine counties and their towns. Alerts elsewhere in the state are left out.
+# The Delmarva peninsula: Maryland's nine Eastern Shore counties, Delaware's three and Virginia's two,
+# with their towns. Alerts elsewhere are left out.
 SHORE_COUNTIES = ("Caroline", "Cecil", "Dorchester", "Kent", "Queen Anne's", "Somerset", "Talbot", "Wicomico",
-                  "Worcester")
+                  "Worcester", "New Castle", "Sussex", "Kent (DE)", "Accomack", "Northampton")
 _EXTRA_PLACES = ("Eastern Shore", "Kent Island", "Delmarva", "Elkton", "North East", "Rising Sun", "Perryville",
                  "Chesapeake City", "Cecilton", "Port Deposit", "Charlestown", "Ocean City", "Berlin", "Snow Hill",
-                 "Pocomoke", "Ocean Pines", "West Ocean City", "Bishopville", "Girdletree", "Stockton")
+                 "Pocomoke", "Ocean Pines", "West Ocean City", "Bishopville", "Girdletree", "Stockton",
+                 "Delaware", "Eastern Shore of Virginia")
 
 
 def _shore_places() -> list[str]:
@@ -41,7 +43,7 @@ def _shore_places() -> list[str]:
 
 
 def on_shore(text: str, county: str = "") -> bool:
-    """True if the alert names a place on Maryland's Eastern Shore."""
+    """True if the alert names a place on the Delmarva peninsula."""
     import re as _re
     c = (county or "").replace(" County", "").replace("Queen Annes", "Queen Anne's").strip()
     if c:
@@ -54,7 +56,6 @@ def on_shore(text: str, county: str = "") -> bool:
 
 
 KINDS = ("amber", "silver", "purple", "blue", "yellow", "ebony", "endangered")
-SEARCHES = [f'"{k.title()} Alert" Maryland when:3d' for k in ("amber", "silver", "purple", "blue", "yellow")]
 KEEP_HOURS = 72
 
 SYSTEM = """You read one news item or post about a Maryland public safety alert (AMBER, Silver, Purple, Blue or Yellow Alert).
@@ -73,10 +74,6 @@ Rules:
 - suspect: who the child may be with, with description (AMBER only).
 - agency: police agency handling it. phone: number to call. county: Maryland county where last seen.
 - Leave a key as "" when the item does not say. Use only facts written in the item. Never guess."""
-
-
-def _gnews(q: str) -> str:
-    return f"https://news.google.com/rss/search?q={quote_plus(q)}&hl=en-US&gl=US&ceid=US:en"
 
 
 def compose(a: dict) -> str:
@@ -117,40 +114,6 @@ class StateAlerts:
         name = (a.get("name") or "").lower().strip()
         return f"{a.get('kind')}:{name or a.get('plate') or a.get('last_seen', '')}"
 
-    async def poll(self):
-        """Google News: catches new alerts and cancellations (headlines only)."""
-        if not self.ready():
-            return
-        import re as _re
-        items = []
-        async with httpx.AsyncClient(timeout=20, follow_redirects=True,
-                                     headers={"User-Agent": "DelmarvaEMSMap/1.0 (RSS reader)"}) as c:
-            for q in SEARCHES:
-                try:
-                    root = ET.fromstring((await c.get(_gnews(q))).content)
-                except Exception as e:
-                    log.warning("Alert search failed: %s", e)
-                    continue
-                for it in root.iter("item"):
-                    link = (it.findtext("link") or "").strip()
-                    if not link or link in self.seen:
-                        continue
-                    try:
-                        ts = email.utils.parsedate_to_datetime(it.findtext("pubDate") or "").timestamp()
-                    except Exception:
-                        ts = time.time()
-                    desc = " ".join(_re.sub(r"<[^>]+>", " ", it.findtext("description") or "").split())
-                    items.append((ts, link, f"{(it.findtext('title') or '').strip()}. {desc}"[:1500]))
-        import asyncio
-        fresh = [x for x in sorted(items) if time.time() - x[0] <= KEEP_HOURS * 3600]
-        for ts, link, text in fresh[-30:]:                   # oldest first, so "found" wins; 30 per check
-            self.seen.add(link)
-            await self.ingest(text, ts, private=True)
-            await asyncio.sleep(2)                           # stay well inside the AI service's rate limit
-        for ts, link, text in items:
-            if time.time() - ts > KEEP_HOURS * 3600:
-                self.seen.add(link)
-
     def ready(self) -> bool:
         return self.extractor is not None and bool(getattr(self.extractor, "client", None))
 
@@ -177,7 +140,6 @@ class StateAlerts:
         old = self.alerts.get(match, {})
         merged = {**old, **{k: v for k, v in a.items() if v}}         # later reports fill in details
         merged["last_report"] = max(ts, old.get("last_report", 0))
-        # an alert known only from Google News headlines (personal-use feed) stays off the public stream
         merged["private"] = old.get("private", True) and private
         merged.setdefault("first_report", ts)
         self.alerts[match] = merged

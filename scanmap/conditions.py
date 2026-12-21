@@ -26,13 +26,19 @@ NWS_HEADERS = {"User-Agent": "DelmarvaEMSMap/1.0 (private incident dashboard)",
 
 # NWS county codes (SAME/FIPS) for the covered counties
 COUNTY_FIPS = {"024011": "Caroline", "024019": "Dorchester", "024029": "Kent", "024035": "Queen Anne's",
-               "024039": "Somerset", "024041": "Talbot", "024045": "Wicomico"}
+               "024039": "Somerset", "024041": "Talbot", "024045": "Wicomico", "024015": "Cecil",
+               "024047": "Worcester", "010001": "Kent (DE)", "010003": "New Castle", "010005": "Sussex",
+               "051001": "Accomack", "051131": "Northampton"}
+NWS_AREAS = ("MD", "DE", "VA")
 
 CRAWL_TOWNS = {
     "Talbot": ["Easton", "St. Michaels"], "Queen Anne's": ["Centreville", "Stevensville"],
     "Caroline": ["Denton", "Federalsburg"], "Kent": ["Chestertown", "Rock Hall"],
     "Dorchester": ["Cambridge", "Hurlock"], "Wicomico": ["Salisbury", "Delmar"],
-    "Somerset": ["Princess Anne", "Crisfield"],
+    "Somerset": ["Princess Anne", "Crisfield"], "Cecil": ["Elkton", "North East"],
+    "Worcester": ["Ocean City", "Snow Hill", "Pocomoke City"], "New Castle": ["Wilmington", "Newark", "Middletown"],
+    "Kent (DE)": ["Dover", "Milford"], "Sussex": ["Georgetown", "Rehoboth Beach", "Seaford"],
+    "Accomack": ["Accomac", "Chincoteague"], "Northampton": ["Eastville", "Cape Charles"],
 }
 
 
@@ -47,6 +53,24 @@ CIVIL_EVENTS = {"Law Enforcement Warning": "police", "Civil Danger Warning": "ci
 
 def _clean(t: str, limit: int = 600) -> str:
     return " ".join((t or "").split())[:limit]
+
+
+# Rough box around the 14 Delmarva counties and the waters beside them
+NEAR_BOX = (37.00, 39.85, -76.45, -74.70)   # south, north, west, east (the peninsula and its waters)
+
+
+def _near_us(geom) -> bool:
+    """True when any point of a GeoJSON shape falls inside NEAR_BOX."""
+    s, n, w, e = NEAR_BOX
+    stack = [(geom or {}).get("coordinates")]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, list) and len(x) >= 2 and all(isinstance(v, (int, float)) for v in x[:2]):
+            if s <= x[1] <= n and w <= x[0] <= e:
+                return True
+        elif isinstance(x, list):
+            stack.extend(x)
+    return False
 
 
 def speed_level(mph) -> str:
@@ -77,8 +101,7 @@ class Conditions:
                              self._loop(self.ice, 120), self._loop(self.news_alerts, 300))
 
     async def news_alerts(self) -> bool:
-        await self.state_alerts.poll()
-        return self.refresh_alerts()
+        return self.refresh_alerts()        # drops alerts that have gone 72 hours without a new report
 
     def refresh_alerts(self) -> bool:
         self._news_public = self.state_alerts.active()
@@ -180,48 +203,71 @@ class Conditions:
 
     async def alerts(self) -> bool:
         async with httpx.AsyncClient(timeout=20, headers=NWS_HEADERS) as c:
-            data = (await c.get("https://api.weather.gov/alerts/active", params={"area": "MD"})).json()
-            out, public = [], []
-            for f in data.get("features", []):
+            feats = []
+            for st in NWS_AREAS:                         # the peninsula spans three states
+                feats += (await c.get("https://api.weather.gov/alerts/active", params={"area": st})).json().get("features", [])
+            try:      # marine watches/warnings (bays, sounds, rivers, ocean waters) — kept only if near us
+                r = await c.get("https://api.weather.gov/alerts/active", params={"area": "AN"})
+                marine = [f for f in r.json().get("features", []) if r.status_code == 200]
+            except Exception as e:                       # land alerts still show if this fails
+                log.warning("marine alerts failed: %s", e)
+                marine = []
+            out, public, seen = [], [], set()
+            for f, is_marine in [(f, False) for f in feats] + [(f, True) for f in marine]:
                 p = f.get("properties", {})
                 event = p.get("event", "")
-                pa = PUBLIC_EVENTS.get(event)
-                if pa:                                       # AMBER / Blue Alerts on the Eastern Shore, full text
-                    from .statealerts import on_shore
-                    # areaDesc lists every county for statewide alerts, so only the alert's own words count
-                    if not on_shore(" ".join(str(p.get(k) or "") for k in ("description", "headline", "instruction"))):
-                        continue
-                    public.append({"kind": pa, "title": f"{pa.upper()} ALERT",
-                                   "text": _clean(" ".join(x for x in (p.get("description") or p.get("headline"),
-                                                                        p.get("instruction")) if x), 1500),
-                                   "ends": p.get("ends") or p.get("expires")})
-                    continue
-                ce = CIVIL_EVENTS.get(event)
-                if ce:                                       # only when it covers our counties
-                    fips = set((p.get("geocode") or {}).get("SAME") or [])
-                    if any(x in COUNTY_FIPS for x in fips):
-                        public.append({"kind": ce, "title": event.upper(),
+                if not is_marine:
+                    pa = PUBLIC_EVENTS.get(event)
+                    if pa:                                       # AMBER / Blue Alerts on the Eastern Shore, full text
+                        from .statealerts import on_shore
+                        # areaDesc lists every county for statewide alerts, so only the alert's own words count
+                        if not on_shore(" ".join(str(p.get(k) or "") for k in ("description", "headline", "instruction"))):
+                            continue
+                        public.append({"kind": pa, "title": f"{pa.upper()} ALERT",
                                        "text": _clean(" ".join(x for x in (p.get("description") or p.get("headline"),
                                                                             p.get("instruction")) if x), 1500),
                                        "ends": p.get("ends") or p.get("expires")})
+                        continue
+                    ce = CIVIL_EVENTS.get(event)
+                    if ce:                                       # only when it covers our counties
+                        fips = set((p.get("geocode") or {}).get("SAME") or [])
+                        if any(x in COUNTY_FIPS for x in fips):           # (statewide DE/VA messages too)
+                            public.append({"kind": ce, "title": event.upper(),
+                                           "text": _clean(" ".join(x for x in (p.get("description") or p.get("headline"),
+                                                                                p.get("instruction")) if x), 1500),
+                                           "ends": p.get("ends") or p.get("expires")})
+                        continue
+                elif event in PUBLIC_EVENTS or event in CIVIL_EVENTS:
                     continue
-                kind = "warning" if "Warning" in event else "watch" if "Watch" in event else None
-                if not kind:
-                    continue                                   # advisories/statements skipped
-                fips = set((p.get("geocode") or {}).get("SAME") or [])
-                counties = sorted({COUNTY_FIPS[x] for x in fips if x in COUNTY_FIPS})
-                if not counties:
+                # every weather watch and warning (advisories and statements are not watches/warnings)
+                kind = "warning" if ("Warning" in event or "Emergency" in event) else "watch" if "Watch" in event else None
+                if not kind or p.get("id") in seen or p.get("status", "Actual") != "Actual":
                     continue
+                if is_marine:
+                    counties = []
+                else:
+                    fips = set((p.get("geocode") or {}).get("SAME") or [])
+                    counties = sorted({COUNTY_FIPS[x] for x in fips if x in COUNTY_FIPS})
+                    if not counties:
+                        continue
                 shapes = [f["geometry"]] if f.get("geometry") else []
                 if not shapes:                                 # watches: use county/zone outlines
                     for z in p.get("affectedZones", [])[:12]:
-                        if "/county/" in z or "/forecast/" in z:
+                        if any(k in z for k in ("/county/", "/forecast/", "/marine/", "/coastal/")):
                             g = await self._zone_shape(c, z)
                             if g:
                                 shapes.append(g)
+                if is_marine:
+                    shapes = [g for g in shapes if _near_us(g)]
+                    if not shapes:
+                        continue
+                seen.add(p.get("id"))
                 out.append({"id": p.get("id"), "event": event, "kind": kind, "counties": counties,
+                            "marine": is_marine, "where": _clean(p.get("areaDesc") or "", 160) if is_marine else "",
                             "headline": p.get("headline", ""), "ends": p.get("ends") or p.get("expires"),
                             "shapes": shapes})
+        # warnings after watches so warnings draw on top
+        out.sort(key=lambda a: (a["kind"] == "warning", a["event"]))
         self.state["alerts"] = out
         self._nws_public = public
         self._merge_public()
