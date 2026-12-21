@@ -145,7 +145,7 @@ fi
 # ---------------------------------------------------------------- fire companies' run logs
 # finds the fire companies on Delmarva that post a public "Live Run Log" (weekly; runs in the background
 # and restarts the bot when it's done, so the install doesn't wait for it)
-if [[ ! -f "$APP_DIR/scanmap/run_logs.json" ]] || [[ -n "$(find "$APP_DIR/scanmap/run_logs.json" -mtime +7 2>/dev/null)" ]]; then
+if ! pgrep -f find_runlogs.py >/dev/null && { [[ ! -f "$APP_DIR/scanmap/run_logs.json" ]] || [[ -n "$(find "$APP_DIR/scanmap/run_logs.json" -mtime +7 2>/dev/null)" ]]; }; then
   say "Looking for fire companies' live run logs in the background (about 10 minutes)…"
   nohup bash -c "sudo -u delmarva '$APP_DIR/venv/bin/python' -u '$APP_DIR/tools/find_runlogs.py' > /var/log/delmarva-runlogs.log 2>&1 && systemctl restart delmarva-ems" >/dev/null 2>&1 &
 fi
