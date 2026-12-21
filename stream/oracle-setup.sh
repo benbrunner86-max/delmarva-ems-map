@@ -57,8 +57,9 @@ if [[ -z "$ID" || "$ID" == "null" ]]; then
   ADS=$(oci iam availability-domain list -c "$C" --query 'data[].name' --raw-output | tr -d '[]",')
   TRIES="${TRIES:-30}"                       # rounds; one round every ~3 minutes
   for round in $(seq 1 "$TRIES"); do
-    say "Creating the server, round $round of $TRIES (4 cores/24 GB, or 2 cores/12 GB)…"
-    for SIZE in '{"ocpus":4,"memoryInGBs":24}' '{"ocpus":2,"memoryInGBs":12}'; do
+    say "Creating the server, round $round of $TRIES (4 cores/24 GB, 2 cores/12 GB or 1 core/6 GB)…"
+    # biggest first; a 1-core server is the last resort (it streams at 15 fps, and can be resized later)
+    for SIZE in '{"ocpus":4,"memoryInGBs":24}' '{"ocpus":2,"memoryInGBs":12}' '{"ocpus":1,"memoryInGBs":6}'; do
       for AD in $ADS; do
         if ID=$(oci compute instance launch -c "$C" --availability-domain "$AD" --display-name "$NAME" \
                   --shape VM.Standard.A1.Flex --shape-config "$SIZE" \

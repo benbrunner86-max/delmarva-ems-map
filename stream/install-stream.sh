@@ -54,13 +54,16 @@ if [[ "$keep" == preset || "${keep,,}" == n* ]]; then
     KEY="${KEY:0:half}"; echo "The stream key was pasted twice; using it once."
   fi
   [[ -n "$KEY" && -n "$MAP_URL" ]] || { echo "Both are needed. Nothing was changed."; exit 1; }
+  # a 1-core server can't film and encode 30 frames a second; the map barely moves, so 15 is plenty
+  if [[ $(nproc) -lt 2 ]]; then FPS=15; KBPS=2000; X264=ultrafast; else FPS=30; KBPS=3000; X264=veryfast; fi
   umask 077
   cat > "$ENV_FILE" <<ENV
 MAP_URL=$MAP_URL
 YOUTUBE_STREAM_KEY=$KEY
 STREAM_SIZE=1280x720
-STREAM_FPS=30
-VIDEO_KBPS=3000
+STREAM_FPS=$FPS
+VIDEO_KBPS=$KBPS
+X264_PRESET=$X264
 PLAYWRIGHT_BROWSERS_PATH=$APP/browsers
 ENV
   chown root:streamer "$ENV_FILE"; chmod 640 "$ENV_FILE"

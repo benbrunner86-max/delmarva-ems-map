@@ -30,7 +30,7 @@ sleep 20                                    # let the map load before filming
 ffmpeg -hide_banner -loglevel warning -nostdin \
   -thread_queue_size 1024 -f x11grab -draw_mouse 0 -video_size "$SIZE" -framerate "$FPS" -i "$DISPLAY_NUM" \
   -thread_queue_size 1024 -f pulse -i stream.monitor \
-  -c:v libx264 -preset veryfast -tune zerolatency -pix_fmt yuv420p \
+  -c:v libx264 -preset "${X264_PRESET:-veryfast}" -tune zerolatency -pix_fmt yuv420p \
   -b:v "${VIDEO_KBPS:-3000}k" -maxrate "${VIDEO_KBPS:-3000}k" -bufsize "$(( ${VIDEO_KBPS:-3000} * 2 ))k" \
   -g "$(( FPS * 2 ))" -keyint_min "$(( FPS * 2 ))" -sc_threshold 0 \
   -c:a aac -b:a 128k -ar 44100 -ac 2 \
