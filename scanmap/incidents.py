@@ -150,6 +150,10 @@ class IncidentBoard:
             # (updated by new reports, cleared by their feed or when they go stale, as usual)
             for rec in self.history.values():
                 if not rec.get("cleared_at"):
+                    # a road-feed pin without its feed link can't be cleared by its feed: let the feed re-add it
+                    if rec.get("source") in ("CHART", "TomTom", "HERE", "Speeds") and not rec.get("chart_key"):
+                        rec["cleared_at"], rec["status"] = time.time(), "Ended"
+                        continue
                     try:
                         self.items[rec["id"]] = _restore(rec)
                     except Exception as e:
