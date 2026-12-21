@@ -76,10 +76,10 @@ class _Poller:
             try:
                 for r in await self.fetch():
                     # CHART only returns changes (opened, lanes changed, closed); social posts dedupe here
-                    if r.source not in ("CHART", "Calls", "TomTom", "HERE") and r.key in self.seen:
+                    if r.source not in ("CHART", "Calls", "TomTom", "HERE", "Power") and r.key in self.seen:
                         continue
                     self.seen.add(r.key)
-                    if first and r.source not in ("CHART", "Calls", "TomTom", "HERE"):
+                    if first and r.source not in ("CHART", "Calls", "TomTom", "HERE", "Power"):
                         continue   # don't replay old social posts at startup
                     await queue.put(r)
             except Exception as e:
@@ -861,6 +861,10 @@ def build_feeds(cfg: dict) -> list:
     tt_key = os.environ.get("TOMTOM_API_KEY") or (cfg.get("conditions") or {}).get("tomtom_api_key", "")
     if tt_key and tt.get("enabled", True):
         out.append(TomTomCrashFeed(tt_key, tt.get("every_minutes", 20)))
+    pw = feeds_cfg.get("power_outages") or {}
+    if pw.get("enabled", True):
+        from .power import MarylandPowerFeed
+        out.append(MarylandPowerFeed(pw.get("min_customers", 20), pw.get("every_minutes", 15)))
     here_key = os.environ.get("HERE_API_KEY", "")
     if here_key and (feeds_cfg.get("here_crashes") or {}).get("enabled", True):
         hc = feeds_cfg.get("here_crashes") or {}

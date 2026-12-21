@@ -290,6 +290,42 @@ async def handle_tomtom(rep: Report, board: IncidentBoard):
     log.info("  -> %s crash near %s, %s", rep.source, town, county)
 
 
+async def handle_power(rep: Report, board: IncidentBoard):
+    """A ZIP code with customers out of power (Maryland's outage data), kept current as the count changes."""
+    if rep.key == "power:all":                    # outages the feed no longer lists are over
+        still = set((rep.fields or {}).get("open") or [])
+        for inc in [i for i in board.items.values() if i.source == "Power" and i.phase == "active"]:
+            if inc.chart_key not in still:
+                await board.chart_closed(inc.chart_key)
+        return
+    existing = next((i for i in board.items.values() if i.chart_key == rep.key), None)
+    if rep.closed:
+        if existing:
+            await board.chart_closed(rep.key)
+        return
+    f = rep.fields or {}
+    n, z = int(f.get("out") or 0), f.get("zip", "")
+    details = f"{n:,} customer{'s' if n != 1 else ''} without power · ZIP {z}"
+    if existing:
+        before = int(f.get("before") or 0)
+        if existing.details != details:
+            existing.details = details
+            existing.last_heard = time.time()
+            if before and n != before:
+                existing.reports.append({"time": local_time(time.time()), "source": "Power",
+                                         "text": f"{'Up' if n > before else 'Down'} to {n:,} customers out"})
+            await board.on_change(board.snapshot(), focus=None)
+        return
+    county, town = _nearest_town(rep.lat, rep.lon)
+    if not county:
+        return
+    inc = Incident(county=county, town=town, nature="Power outage", category="power", details=details,
+                   street="", lat=rep.lat, lon=rep.lon, precision="zip", first_called=rep.posted_at,
+                   source="Power", chart_key=rep.key, last_heard=time.time())
+    await board.add(inc, rep.text)
+    log.info("  -> power outage, %s customers, ZIP %s (%s, %s)", n, z, town, county)
+
+
 async def handle_slowdown(ev: dict, cleared: bool, board: IncidentBoard):
     existing = next((i for i in board.items.values() if i.chart_key == ev["key"]), None)
     if cleared:
@@ -322,6 +358,8 @@ async def handle_slowdown(ev: dict, cleared: bool, board: IncidentBoard):
 
 
 async def handle_report(rep: Report, board: IncidentBoard, extractor: Extractor, geocoder: Geocoder):
+    if rep.source == "Power":
+        return await handle_power(rep, board)
     if rep.source in ("TomTom", "HERE"):
         return await handle_tomtom(rep, board)
     if rep.source == "Calls":

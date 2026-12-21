@@ -142,6 +142,13 @@ if [[ ! -f "$APP_DIR/web/roads-full.js" ]] || [[ -n "$(find "$APP_DIR/web/roads-
   chown -R delmarva: "$APP_DIR/web" "$APP_DIR/scanmap" 2>/dev/null || true
 fi
 
+# ---------------------------------------------------------------- ZIP code centers (power outages)
+if [[ ! -f "$APP_DIR/scanmap/zips.json" ]]; then
+  say "Downloading Delmarva ZIP code centers (Census Bureau)…"
+  python3 "$APP_DIR/tools/build_zips.py" || echo "  ZIP download failed; power outages won't show until it's run again."
+  chown delmarva: "$APP_DIR/scanmap/zips.json" 2>/dev/null || true
+fi
+
 # ---------------------------------------------------------------- fire companies' run logs
 # finds the fire companies on Delmarva that post a public "Live Run Log" (weekly; runs in the background
 # and restarts the bot when it's done, so the install doesn't wait for it)

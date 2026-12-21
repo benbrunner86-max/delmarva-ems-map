@@ -8,3 +8,4 @@ web/places-full.js
 scanmap/places_osm.json
 scanmap/run_logs.json
 scanmap/here_usage.json
+scanmap/zips.json

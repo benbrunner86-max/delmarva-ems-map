@@ -151,7 +151,7 @@ class IncidentBoard:
             for rec in self.history.values():
                 if not rec.get("cleared_at"):
                     # a road-feed pin without its feed link can't be cleared by its feed: let the feed re-add it
-                    if rec.get("source") in ("CHART", "TomTom", "HERE", "Speeds") and not rec.get("chart_key"):
+                    if rec.get("source") in ("CHART", "TomTom", "HERE", "Speeds", "Power") and not rec.get("chart_key"):
                         rec["cleared_at"], rec["status"] = time.time(), "Ended"
                         continue
                     try:
@@ -277,6 +277,10 @@ class IncidentBoard:
             inc.traffic_note = "Traffic moving again"
             inc.forget = True
             inc.clear_at = time.time() + self.cfg.get("clear_unconfirmed_slowdown", 120)
+        elif inc.source == "Power":
+            inc.phase = "under_control"
+            inc.traffic_note = "Power restored"
+            inc.clear_at = time.time() + self.cfg.get("clear_after_power_restored", 120)
         elif inc.source in ("CHART", "TomTom", "HERE", "Speeds") or inc.phase == "traffic":
             inc.phase = "under_control"
             inc.traffic_note = "Road reopened"
@@ -372,7 +376,8 @@ class IncidentBoard:
             now, changed = time.time(), False
             for inc in list(self.items.values()):
                 # road-feed pins (CHART, TomTom, speed sensors) clear when their feed says so (12 h at most)
-                limit = 12 * 3600 if inc.source in ("CHART", "TomTom", "HERE", "Speeds") else stale
+                limit = 4 * 86400 if inc.source == "Power" else \
+                    12 * 3600 if inc.source in ("CHART", "TomTom", "HERE", "Speeds") else stale
                 if (inc.clear_at and now >= inc.clear_at) or (inc.phase == "active" and now - inc.last_heard > limit):
                     del self.items[inc.id]
                     if getattr(inc, "forget", False):
