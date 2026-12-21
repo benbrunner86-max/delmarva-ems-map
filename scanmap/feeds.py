@@ -76,10 +76,10 @@ class _Poller:
             try:
                 for r in await self.fetch():
                     # CHART only returns changes (opened, lanes changed, closed); social posts dedupe here
-                    if r.source not in ("CHART", "Calls", "TomTom") and r.key in self.seen:
+                    if r.source not in ("CHART", "Calls", "TomTom", "HERE") and r.key in self.seen:
                         continue
                     self.seen.add(r.key)
-                    if first and r.source not in ("CHART", "Calls", "TomTom"):
+                    if first and r.source not in ("CHART", "Calls", "TomTom", "HERE"):
                         continue   # don't replay old social posts at startup
                     await queue.put(r)
             except Exception as e:
@@ -327,6 +327,55 @@ class TomTomCrashFeed(_Poller):
                 rep.closed = True
                 out.append(rep)
         self.open[box] = now_open
+        return out
+
+
+class HereCrashFeed(_Poller):
+    """Accidents from HERE's Traffic API (v7 incidents). HERE's free Limited plan allows 1,000 requests a
+    day: the four boxes every 10 minutes is 576 a day."""
+    API = "https://data.traffic.hereapi.com/v7/incidents"
+    BOXES = TomTomCrashFeed.BOXES
+
+    def __init__(self, key: str, every_minutes: int = 10):
+        super().__init__()
+        self.key, self.every = key, every_minutes * 60
+        self.open: dict[str, Report] = {}
+
+    async def fetch(self) -> list[Report]:
+        now_open, out = {}, []
+        async with httpx.AsyncClient(timeout=20) as c:
+            for box in self.BOXES:
+                r = await c.get(self.API, params={"in": f"bbox:{box}", "locationReferencing": "shape",
+                                                  "apiKey": self.key})
+                r.raise_for_status()
+                for res in r.json().get("results") or []:
+                    d = res.get("incidentDetails") or {}
+                    if str(d.get("type", "")).lower() != "accident":
+                        continue
+                    loc = res.get("location") or {}
+                    links = (loc.get("shape") or {}).get("links") or []
+                    pts = (links[0].get("points") if links else None) or []
+                    if not pts:
+                        continue
+                    lat, lon = float(pts[0]["lat"]), float(pts[0]["lng"])
+                    key = f"here:{d.get('id')}"
+                    if key in now_open:                  # the boxes overlap a little
+                        continue
+                    desc = ((d.get("description") or {}).get("value") or (d.get("summary") or {}).get("value")
+                            or "Accident")
+                    road = (loc.get("description") or "") if isinstance(loc.get("description"), str) else \
+                        ((loc.get("description") or {}).get("value") or "")
+                    now_open[key] = rep = Report("HERE", "Traffic report", desc, county="", lat=lat, lon=lon,
+                                                 posted_at=_ts(d.get("startTime")), key=key,
+                                                 fields={"from": "", "to": "", "roads": road[:60], "delay": 0,
+                                                         "length": 0, "desc": desc[:140]})
+                    if key not in self.open:
+                        out.append(rep)
+        for key, rep in self.open.items():
+            if key not in now_open:
+                rep.closed = True
+                out.append(rep)
+        self.open = now_open
         return out
 
 
@@ -742,6 +791,9 @@ def build_feeds(cfg: dict) -> list:
     tt_key = os.environ.get("TOMTOM_API_KEY") or (cfg.get("conditions") or {}).get("tomtom_api_key", "")
     if tt_key and tt.get("enabled", True):
         out.append(TomTomCrashFeed(tt_key, tt.get("every_minutes", 20)))
+    here_key = os.environ.get("HERE_API_KEY", "")
+    if here_key and (feeds_cfg.get("here_crashes") or {}).get("enabled", True):
+        out.append(HereCrashFeed(here_key, (feeds_cfg.get("here_crashes") or {}).get("every_minutes", 10)))
     nd = feeds_cfg.get("nextdoor", {})
     if nd.get("enabled") and nd.get("access_token"):
         out.append(NextdoorFeed(nd["access_token"], nd.get("base_url", ""), nd.get("areas", []),

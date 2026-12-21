@@ -245,7 +245,7 @@ class IncidentBoard:
             inc.traffic_note = "Traffic moving again"
             inc.forget = True
             inc.clear_at = time.time() + self.cfg.get("clear_unconfirmed_slowdown", 120)
-        elif inc.source in ("CHART", "TomTom", "Speeds") or inc.phase == "traffic":
+        elif inc.source in ("CHART", "TomTom", "HERE", "Speeds") or inc.phase == "traffic":
             inc.phase = "under_control"
             inc.traffic_note = "Road reopened"
             inc.clear_at = min(inc.clear_at or 1e18, time.time() + self.cfg.get("clear_after_under_control", 30))
@@ -340,7 +340,7 @@ class IncidentBoard:
             now, changed = time.time(), False
             for inc in list(self.items.values()):
                 # road-feed pins (CHART, TomTom, speed sensors) clear when their feed says so (12 h at most)
-                limit = 12 * 3600 if inc.source in ("CHART", "TomTom", "Speeds") else stale
+                limit = 12 * 3600 if inc.source in ("CHART", "TomTom", "HERE", "Speeds") else stale
                 if (inc.clear_at and now >= inc.clear_at) or (inc.phase == "active" and now - inc.last_heard > limit):
                     del self.items[inc.id]
                     if getattr(inc, "forget", False):

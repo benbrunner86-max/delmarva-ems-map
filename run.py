@@ -283,10 +283,10 @@ async def handle_tomtom(rep: Report, board: IncidentBoard):
     inc = Incident(county=county, town=town, nature="Crash (traffic report)", category="crash",
                    details=details, street=f.get("roads", ""), lat=rep.lat, lon=rep.lon, precision="street",
                    first_called=rep.posted_at, traffic_impact=True, traffic_note=f.get("desc", ""),
-                   source="TomTom", chart_key=rep.key, last_heard=time.time())
+                   source=rep.source, chart_key=rep.key, last_heard=time.time())
     inc.cross_streets = where
     await board.add(inc, rep.text)
-    log.info("  -> TomTom crash near %s, %s", town, county)
+    log.info("  -> %s crash near %s, %s", rep.source, town, county)
 
 
 async def handle_slowdown(ev: dict, cleared: bool, board: IncidentBoard):
@@ -321,7 +321,7 @@ async def handle_slowdown(ev: dict, cleared: bool, board: IncidentBoard):
 
 
 async def handle_report(rep: Report, board: IncidentBoard, extractor: Extractor, geocoder: Geocoder):
-    if rep.source == "TomTom":
+    if rep.source in ("TomTom", "HERE"):
         return await handle_tomtom(rep, board)
     if rep.source == "Calls":
         return await handle_call(rep, board, geocoder)
