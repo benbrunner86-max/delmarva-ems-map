@@ -61,6 +61,19 @@ class LiveServer:
         for q, public in list(self.clients.items()):
             q.put_nowait(pub if public else msg)
 
+    async def remove(self, request):
+        """POST /api/remove {"id": ...} from the password-protected map only (not the public view)."""
+        if request.get("public") or request.path.startswith("/public/"):
+            raise web.HTTPForbidden()
+        origin = request.headers.get("Origin")
+        if origin and origin.split("://", 1)[-1] != request.host:      # only from the map's own page
+            raise web.HTTPForbidden()
+        if request.content_type != "application/json":
+            raise web.HTTPUnsupportedMediaType()
+        data = await request.json()
+        ok = await self.board.remove(str(data.get("id", ""))) if getattr(self, "board", None) else False
+        return web.json_response({"removed": bool(ok)})
+
     async def history(self, request):
         rows = self.board.last_24h() if getattr(self, "board", None) else []
         return web.json_response(public_incidents(rows) if request.get("public") else rows)
@@ -139,6 +152,7 @@ class LiveServer:
         app.router.add_get("/events", self.events)
         app.router.add_get("/settings", self.settings)
         app.router.add_get("/history", self.history)
+        app.router.add_post("/api/remove", self.remove)
         app.router.add_get("/music/list.json", self.music_list)
         app.router.add_static("/music/", WEB_DIR / "music", show_index=False)
         app.router.add_get("/counties.js", lambda r: web.FileResponse(WEB_DIR / "counties.js"))

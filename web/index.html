@@ -188,6 +188,10 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 .lbl.bridge::before{content:"";display:inline-block;width:12px;height:4px;border:2px solid #ffcf99;border-width:2px 0;margin-right:4px;vertical-align:1px}
 #map.z-low .lbl.minor,#map.z-low .lbl.bridge{display:none}
 #map.z-mid .lbl.minor,#map.z-low .lbl.minor{display:none}
+#ctxMenu{display:none;position:fixed;z-index:3000;background:#0b1726;border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 6px 20px #0009}
+#ctxMenu button{display:block;width:100%;background:none;border:0;color:#ff8a8a;font:600 14px Inter,sans-serif;padding:8px 14px;text-align:left;border-radius:6px;cursor:pointer}
+#ctxMenu button:hover{background:#ff3b3b22}
+#list button.picked{outline:2px solid #ff8a8a;outline-offset:-2px}
 #map.z-far .lbl:not(.anchor),#map.z-far .cty{display:none}
 #map.tt .lbl.town{display:none}
 #map:not(.z-low) .cty{display:none}
@@ -903,6 +907,40 @@ function apply(snapshot, newFocus) {
   markers.get(focusId)?.setPopupContent(popupHtml(incidents.find(i => i.id === focusId)));
 }
 
+// Right-click a call in the list -> "Remove from map" (your own map only; the public stream view has no menu).
+// The server takes it off the map and out of the 24-hour list for everyone.
+const ctxMenu = document.createElement('div');
+ctxMenu.id = 'ctxMenu';
+ctxMenu.innerHTML = '<button type="button" id="ctxRemove">Remove from map</button>';
+document.body.appendChild(ctxMenu);
+let ctxId = null;
+const hideCtx = () => { ctxMenu.style.display = 'none'; ctxId = null; };
+document.getElementById('list').addEventListener('contextmenu', e => {
+  const b = e.target.closest('button[data-id]');
+  if (!b || location.pathname.includes('/public/')) return;
+  e.preventDefault();
+  ctxId = b.dataset.id;
+  document.querySelectorAll('#list button.picked').forEach(x => x.classList.remove('picked'));
+  b.classList.add('picked');
+  ctxMenu.style.display = 'block';
+  ctxMenu.style.left = Math.min(e.clientX, innerWidth - 190) + 'px';
+  ctxMenu.style.top = Math.min(e.clientY, innerHeight - 50) + 'px';
+});
+document.addEventListener('click', e => { if (!ctxMenu.contains(e.target)) { hideCtx(); document.querySelectorAll('#list button.picked').forEach(x => x.classList.remove('picked')); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') hideCtx(); });
+document.getElementById('ctxRemove').addEventListener('click', async () => {
+  const id = ctxId, inc = incidents.find(i => i.id === id);
+  hideCtx();
+  if (!id || !confirm(`Remove "${inc ? inc.nature + ' · ' + (inc.town || '') : 'this call'}" from the map and the 24-hour list?`)) return;
+  if (modeEl.className === 'demo') {                 // demo: just drop the sample
+    const k = demoItems.findIndex(d => d.id === id); if (k >= 0) demoItems.splice(k, 1);
+    return demoPush(null);
+  }
+  try {
+    const r = await fetch('api/remove', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id})});
+    if (!r.ok) throw new Error(r.status);
+  } catch (err) { alert('Could not remove it: ' + err.message); }
+});
 document.getElementById('list').addEventListener('click', e => {
   const b = e.target.closest('button[data-id]');
   if (b) focus(b.dataset.id, true);

@@ -81,6 +81,7 @@ class IncidentBoard:
     def __init__(self, map_cfg: dict, on_change):
         self.cfg = map_cfg
         self.items: dict[str, Incident] = {}
+        self.removed_keys: set[str] = set()
         self._notify = on_change     # async callback(snapshot, focus_id)
         # every incident of the last 24 hours, cleared ones included (kept across restarts)
         import os
@@ -199,7 +200,23 @@ class IncidentBoard:
         return [dict(i.public(), street=i.street) for i in self.items.values()
                 if i.county == county and i.phase == "active"]
 
+    async def remove(self, inc_id: str) -> bool:
+        """Taken off by hand (right-click -> Remove): gone from the map and the 24-hour list, and the
+        same road event (CHART / DelDOT / TomTom / sensor key) isn't put back while it stays open."""
+        inc = self.items.pop(inc_id, None)
+        rec = self.history.pop(inc_id, None)
+        key = (inc.chart_key if inc else (rec or {}).get("chart_key")) or ""
+        if key:
+            self.removed_keys.add(key)
+        if not inc and not rec:
+            return False
+        log.info("Removed by hand: %s", inc_id)
+        await self.on_change(self.snapshot(), focus=None)
+        return True
+
     async def add(self, inc: Incident, transcript: str):
+        if inc.chart_key and inc.chart_key in self.removed_keys:
+            return                                       # removed by hand earlier
         inc.transcripts.append(transcript)
         self.items[inc.id] = inc
         await self.on_change(self.snapshot(), focus=inc.id)
