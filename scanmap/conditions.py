@@ -59,6 +59,52 @@ def _clean(t: str, limit: int = 600) -> str:
 NEAR_BOX = (37.00, 39.85, -76.45, -74.70)   # south, north, west, east (the peninsula and its waters)
 
 
+_SHORE_GRID: dict | None = None
+
+
+def _shore_grid() -> dict:
+    """County outline points of the 14 Delmarva counties, bucketed in 0.05-degree cells."""
+    global _SHORE_GRID
+    if _SHORE_GRID is None:
+        import json
+        from pathlib import Path
+        grid: dict = {}
+        try:
+            txt = (Path(__file__).resolve().parent.parent / "web" / "counties.js").read_text()
+            for c in json.loads(txt[txt.index("["): txt.rindex("]") + 1]):
+                for ring in c["r"]:
+                    for la, lo in ring:
+                        grid.setdefault((int(la / .05), int(lo / .05)), []).append((la, lo))
+        except Exception as e:
+            log.warning("county outlines not loaded: %s", e)
+        _SHORE_GRID = grid
+    return _SHORE_GRID
+
+
+def _touches_delmarva(geom, km: float = 4.0) -> bool:
+    """True when a marine zone reaches within about 4 km of the peninsula's shore (so the
+    Chesapeake, Choptank, Tangier Sound, Delaware Bay and ocean zones count, but not Baltimore
+    Harbor, the Potomac or the Rappahannock on the far side of the Bay)."""
+    grid = _shore_grid()
+    if not grid:
+        return _near_us(geom)
+    d = km / 111.0
+    stack = [(geom or {}).get("coordinates")]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, list) and len(x) >= 2 and all(isinstance(v, (int, float)) for v in x[:2]):
+            lo, la = x[0], x[1]
+            ci, cj = int(la / .05), int(lo / .05)
+            for i in (ci - 1, ci, ci + 1):
+                for j in (cj - 1, cj, cj + 1):
+                    for pla, plo in grid.get((i, j), ()):
+                        if abs(pla - la) < d and abs(plo - lo) * 0.78 < d:
+                            return True
+        elif isinstance(x, list):
+            stack.extend(x)
+    return False
+
+
 def _near_us(geom) -> bool:
     """True when any point of a GeoJSON shape falls inside NEAR_BOX."""
     s, n, w, e = NEAR_BOX
@@ -196,9 +242,14 @@ class Conditions:
 
     # -------------------------------------------------------------- alerts
     async def _zone_shape(self, c: httpx.AsyncClient, url: str):
+        return (await self._zone(c, url))[0]
+
+    async def _zone(self, c: httpx.AsyncClient, url: str):
+        """(geometry, name) of an NWS zone, cached."""
         if url not in self.zone_cache:
             r = await c.get(url)
-            self.zone_cache[url] = r.json().get("geometry") if r.status_code == 200 else None
+            j = r.json() if r.status_code == 200 else {}
+            self.zone_cache[url] = (j.get("geometry"), (j.get("properties") or {}).get("name", ""))
         return self.zone_cache[url]
 
     async def alerts(self) -> bool:
@@ -251,20 +302,34 @@ class Conditions:
                     counties = sorted({COUNTY_FIPS[x] for x in fips if x in COUNTY_FIPS})
                     if not counties:
                         continue
-                shapes = [f["geometry"]] if f.get("geometry") else []
-                if not shapes:                                 # watches: use county/zone outlines
-                    for z in p.get("affectedZones", [])[:12]:
-                        if any(k in z for k in ("/county/", "/forecast/", "/marine/", "/coastal/")):
-                            g = await self._zone_shape(c, z)
-                            if g:
-                                shapes.append(g)
+                shapes, where = [], ""
                 if is_marine:
-                    shapes = [g for g in shapes if _near_us(g)]
+                    # marine alerts often cover many zones: keep only the waters around Delmarva,
+                    # and name only those
+                    if f.get("geometry"):
+                        shapes = [f["geometry"]] if _touches_delmarva(f["geometry"]) else []
+                        where = _clean(p.get("areaDesc") or "", 600) if shapes else ""
+                    else:
+                        names = []
+                        for z in p.get("affectedZones", [])[:30]:
+                            g, nm = await self._zone(c, z)
+                            if g and _touches_delmarva(g):
+                                shapes.append(g)
+                                names.append(nm)
+                        where = "; ".join(n for n in names if n)
                     if not shapes:
                         continue
+                else:
+                    shapes = [f["geometry"]] if f.get("geometry") else []
+                    if not shapes:                             # watches: use county/zone outlines
+                        for z in p.get("affectedZones", [])[:12]:
+                            if any(k in z for k in ("/county/", "/forecast/", "/marine/", "/coastal/")):
+                                g = await self._zone_shape(c, z)
+                                if g:
+                                    shapes.append(g)
                 seen.add(p.get("id"))
                 out.append({"id": p.get("id"), "event": event, "kind": kind, "counties": counties,
-                            "marine": is_marine, "where": _clean(p.get("areaDesc") or "", 600) if is_marine else "",
+                            "marine": is_marine, "where": where,
                             "headline": p.get("headline", ""), "ends": p.get("ends") or p.get("expires"),
                             "shapes": shapes})
         # advisories first, then watches, then warnings, so the most serious draw on top
