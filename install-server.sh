@@ -147,7 +147,7 @@ fi
 # and restarts the bot when it's done, so the install doesn't wait for it)
 if [[ ! -f "$APP_DIR/scanmap/run_logs.json" ]] || [[ -n "$(find "$APP_DIR/scanmap/run_logs.json" -mtime +7 2>/dev/null)" ]]; then
   say "Looking for fire companies' live run logs in the background (about 10 minutes)…"
-  nohup bash -c "sudo -u delmarva '$APP_DIR/venv/bin/python' '$APP_DIR/tools/find_runlogs.py' > /var/log/delmarva-runlogs.log 2>&1 && systemctl restart delmarva-ems" >/dev/null 2>&1 &
+  nohup bash -c "sudo -u delmarva '$APP_DIR/venv/bin/python' -u '$APP_DIR/tools/find_runlogs.py' > /var/log/delmarva-runlogs.log 2>&1 && systemctl restart delmarva-ems" >/dev/null 2>&1 &
 fi
 
 # ---------------------------------------------------------------- bot service
