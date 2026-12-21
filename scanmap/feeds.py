@@ -663,6 +663,10 @@ def run_log_state(rec: dict) -> str:
         else "VA" if re.search(r",?\s*VA\b|\b23\d{3}\b", blob) else ""
 
 
+_ROAD_WORD = re.compile(r"(?:rd|road|st|street|ave|avenue|ln|lane|dr|drive|hwy|highway|blvd|way|ct|court|pike|"
+                        r"pl|place|cir|circle|ter|trl|trail|pkwy|run|landing rd|church rd|neck rd|school rd|mill rd)\b")
+
+
 def run_log_town(rec: dict, default_county: str, site_state: str = "") -> tuple[str, str]:
     """(town, county) of a run-log call, from its town, address or location; ('', default) if none.
     Town names repeat across state lines (Georgetown MD and DE), so a call with no state of its own
@@ -685,9 +689,13 @@ def run_log_town(rec: dict, default_county: str, site_state: str = "") -> tuple[
                 continue
             for name in TOWNS[c]:
                 k = norm(name)
-                pos = t.rfind(k)
-                if pos >= 0 and (best is None or pos + len(k) > best[0] or (pos + len(k) == best[0] and len(k) > best[3])):
-                    best = (pos + len(k), name, c, len(k))
+                start = 0
+                while (pos := t.find(k, start)) >= 0:
+                    start = pos + 1
+                    if _ROAD_WORD.match(t[pos + len(k):]):      # "Townsend Rd" is a road, not Townsend
+                        continue
+                    if best is None or pos + len(k) > best[0] or (pos + len(k) == best[0] and len(k) > best[3]):
+                        best = (pos + len(k), name, c, len(k))
         if best:
             return best[1], best[2]
     return "", default_county
@@ -698,8 +706,10 @@ class RunLogFeed(_Poller):
     with a map pin on each call's detail page. Medical calls on these pages list only the town."""
     every = 300
 
-    def __init__(self, name: str, url: str, county: str, max_age_minutes: int = 120, state: str = ""):
+    def __init__(self, name: str, url: str, county: str, max_age_minutes: int = 120, state: str = "",
+                 town: str = ""):
         super().__init__()
+        self.town = town                      # the company's home town: where a call with no town goes
         self.name, self.url, self.county, self.max_age = name, url, county, max_age_minutes * 60
         self.state = state or ("DE" if county in ("New Castle", "Kent (DE)", "Sussex") else
                                "VA" if county in ("Accomack", "Northampton") else "MD")
@@ -727,6 +737,8 @@ class RunLogFeed(_Poller):
                 if key in self.done:
                     continue
                 city, county = run_log_town(rec, self.county, self.state)
+                if not city and self.town:
+                    city, county = self.town, self.county
                 addr = re.sub(r"\s*,?\s*(?:DE|MD|VA)\s*\d{0,5}\s*$", "", rec["address"]).strip(" ,")
                 if city and addr.lower().endswith(city.lower()):
                     addr = addr[: -len(city)].strip(" ,")
@@ -833,7 +845,7 @@ def build_feeds(cfg: dict) -> list:
             log.warning("run_logs.json not read: %s", e)
     for rl in run_logs:
         out.append(RunLogFeed(rl["name"], rl["url"], rl.get("county", "Talbot"), rl.get("max_age_minutes", 120),
-                              rl.get("state", "")))
+                              rl.get("state", ""), rl.get("town", "")))
     # News sites are not used: only incident reports (dispatch logs, road agencies, radio, official alerts).
     # A news story can be old, from another place with the same name, or vague about where it happened.
     import os

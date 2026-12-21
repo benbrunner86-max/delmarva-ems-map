@@ -86,6 +86,8 @@ def main():
                 counties = collections.Counter(run_log_town(r, county, state)[1] for r in recs)
                 counties.pop("", None)
                 county = counties.most_common(1)[0][0] if counties else ""
+            towns = collections.Counter(t for t, c in (run_log_town(r, county, state) for r in recs) if t and c == county)
+            town = towns.most_common(1)[0][0] if towns else ""
             newest = max(times) if times else 0
             title = re.search(r"<title>(.*?)</title>", page, re.S | re.I)
             name = re.split(r"\s+[-|–]\s+", " ".join(title.group(1).split()))[0] if title else dom
@@ -93,10 +95,10 @@ def main():
                 parts = re.split(r"\s+[-|–]\s+", " ".join(title.group(1).split()))
                 name = parts[1] if len(parts) > 1 else dom
             ok = len(recs) >= 3 and county in COUNTIES and now - newest < 30 * 86400
-            print(f"  {dom}: {len(recs)} calls, {state or '?'}, county {county or '?'}, newest "
+            print(f"  {dom}: {len(recs)} calls, {state or '?'}, {town or '?'}, county {county or '?'}, newest "
                   f"{time.strftime('%m/%d', time.localtime(newest)) if newest else '-'}{'  KEPT' if ok else ''}")
             if ok:
-                kept.append({"name": name[:60], "url": url, "county": county, "state": state})
+                kept.append({"name": name[:60], "url": url, "county": county, "state": state, "town": town})
         # follow the links page of a seed or a Delmarva fire company to other fire companies
         for lp in (LINK_PAGES if dom in seeds or ok else ()):
             links = get(base + lp)
