@@ -498,7 +498,7 @@ const radarBadge = L.control({position:'topright'});
 radarBadge.onAdd = () => { const d = L.DomUtil.create('div', 'radarBadge'); d.id = 'radarBadge'; return d; };
 radarBadge.addTo(map);
 map.attributionControl.addAttribution('Radar: NWS NEXRAD via Iowa Environmental Mesonet');
-// Radar tiles with the weakest echoes removed: the faint grey/blue returns (ground clutter, birds,
+// Radar tiles with the weakest echoes removed: the faint grey, tan and blue returns (ground clutter, birds,
 // virga that never reaches the ground) are dropped, keeping about 13 dBZ and up: rain, snow, storms.
 const RadarLayer = L.GridLayer.extend({
   options: {tileSize: 512},
@@ -516,8 +516,12 @@ const RadarLayer = L.GridLayer.extend({
       try {
         const g = tile.getContext('2d'); g.drawImage(img, 0, 0, size.x, size.y);
         const px = g.getImageData(0, 0, size.x, size.y), d = px.data;
-        for (let i = 0; i < d.length; i += 4)
-          if (d[i + 3] && d[i + 2] > d[i] + 30 && (d[i + 1] < 200 || d[i + 2] > d[i + 1])) d[i + 3] = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          if (!d[i + 3]) continue;
+          const r = d[i], g = d[i + 1], b = d[i + 2], spread = Math.max(r, g, b) - Math.min(r, g, b);
+          // greys and tans (clear-air echoes below 0 dBZ) and the blues (0 to about 13 dBZ) go
+          if (spread < 70 || (b > r + 30 && (g < 200 || b > g))) d[i + 3] = 0;
+        }
         g.putImageData(px, 0, 0);
       } catch (e) {}
       done(null, tile);
