@@ -328,7 +328,7 @@ function useTomTom(key) {
       {maxZoom:20, attribution:'&copy; TomTom'}).addTo(map).bringToBack();
     document.getElementById('map').classList.add('tt');
   }
-  ttFlow = L.tileLayer(`https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&thickness=7&t={t}`,
+  ttFlow = L.tileLayer(`https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&t={t}`,
     {pane:'trafficPane', maxZoom:20, minZoom:8, opacity:.9, attribution:'Traffic &copy; TomTom',
      updateWhenZooming:false, updateWhenIdle:true, keepBuffer:1, t:() => Math.floor(Date.now() / 600000)}).addTo(map);
   setInterval(() => ttFlow.redraw(), 600000);
