@@ -172,6 +172,10 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 .legend{background:#0b1726e6;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--ink);line-height:1.6}
 .legend i{display:inline-block;width:18px;height:5px;border-radius:3px;margin-right:6px;vertical-align:middle}
 .legend i.box{height:10px;width:14px;border-radius:2px}
+.legend i.radar{width:40px;height:7px;background:linear-gradient(90deg,#04e9e7,#019ff4,#02fd02,#01c501,#fdf802,#fd9500,#fd0000,#bc0000,#f800fd)}
+.radarBadge{display:none;background:#0b1726ee;border:1px solid var(--line);border-radius:8px;padding:6px 12px;color:var(--ink);font:600 15px Outfit,sans-serif}
+.radarBadge b{color:#7fd4ff}
+#map.radar-show .radarBadge{display:block}
 /* map labels */
 .lbl{white-space:nowrap;pointer-events:none;transform:translate(-50%,-50%);text-shadow:0 0 3px #000,0 0 6px #000}
 .lbl.town{color:#f1f6fb;font:600 12px Inter,sans-serif}
@@ -326,6 +330,8 @@ function useTomTom(key) {
 }
 
 // ---------- panes: weather alerts under traffic, traffic under labels, labels under pins ----------
+map.createPane('radarPane').style.zIndex = 405;
+map.getPane('radarPane').style.pointerEvents = 'none';
 map.createPane('alertPane').style.zIndex = 410;
 map.createPane('trafficPane').style.zIndex = 420;
 map.createPane('labelPane').style.zIndex = 450;
@@ -359,7 +365,7 @@ map.on('zoomend', zoomClass); zoomClass();
 const legend = L.control({position:'bottomleft'});
 legend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.innerHTML =
   '<div><i style="background:#3ddc84"></i>Traffic moving (50+ mph)</div><div><i style="background:#ffd23f"></i>Slow (30–49 mph)</div><div><i style="background:#ff3b3b"></i>Heavy (under 30 mph)</div>' +
-  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div id="wxLegend"></div>' +
+  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="radar"></i>Radar, last 2 hours</div><div id="wxLegend"></div>' +
   '<div class="credit" id="musicCredit"></div>';
   return d; };
 legend.addTo(map);
@@ -459,6 +465,83 @@ function drawAlerts(alerts) {
     .map(a => { const c = wxColor(a);
       return `<div><i class="box" style="background:${c}44;border:1.5px ${a.kind === 'watch' ? 'dashed' : 'solid'} ${c}"></i>${esc(a.event)}</div>`; }).join('');
 }
+
+// ---------- radar: the last 2 hours of NWS NEXRAD, looping ----------
+// Base reflectivity mosaic of the National Weather Service radars, served by the Iowa Environmental
+// Mesonet (Iowa State University) as a time-aware map service. 13 frames, 10 minutes apart.
+// Normally the latest radar image sits faintly under everything. Every 5 minutes the map pulls back to
+// all of Delmarva and plays the 2-hour loop bold for about 45 seconds, then the call rotation picks up
+// where it left off. Only the latest frame loads during the rotation, to go easy on the radar service.
+const RADAR_URL = 'https://mesonet.agron.iastate.edu/cgi-bin/wms/nexrad/n0q-t.cgi';
+const RADAR_FAINT = .35, RADAR_BOLD = .8, RADAR_EVERY = 5 * 60e3, RADAR_SHOW = 45e3;
+let radarFrames = [], radarIdx = 0, radarTimer = null, radarMode = false, radarLast = Date.now(), radarEndTimer = null;
+const radarBadge = L.control({position:'topright'});
+radarBadge.onAdd = () => { const d = L.DomUtil.create('div', 'radarBadge'); d.id = 'radarBadge'; return d; };
+radarBadge.addTo(map);
+map.attributionControl.addAttribution('Radar: NWS NEXRAD via Iowa Environmental Mesonet');
+function radarTimes() {
+  const step = 10 * 60e3, latest = Math.floor((Date.now() - 10 * 60e3) / step) * step;
+  return Array.from({length:13}, (_, k) => latest - (12 - k) * step);
+}
+function refreshRadar() {
+  const want = radarTimes();
+  const keep = radarFrames.filter(f => want.includes(f.t));
+  radarFrames.filter(f => !want.includes(f.t)).forEach(f => map.removeLayer(f.layer));
+  radarFrames = want.map(t => keep.find(f => f.t === t) || {t, layer: L.tileLayer.wms(RADAR_URL, {
+    layers:'nexrad-n0q-wmst', format:'image/png', transparent:true, TIME:new Date(t).toISOString().slice(0, 16) + ':00Z',
+    pane:'radarPane', opacity:0, tileSize:512, zoomOffset:-1, keepBuffer:1, updateWhenIdle:true, updateWhenZooming:false})});
+  radarLayersOn();
+  if (!radarMode) radarIdx = radarFrames.length - 1;
+}
+function radarLayersOn() {                // the whole loop during the show, only the latest frame otherwise
+  radarFrames.forEach((f, k) => { const on = radarMode || k === radarFrames.length - 1;
+    if (on && !map.hasLayer(f.layer)) f.layer.addTo(map); if (!on && map.hasLayer(f.layer)) map.removeLayer(f.layer); });
+}
+function radarFrame(i) {
+  radarIdx = i;
+  const op = radarMode ? RADAR_BOLD : RADAR_FAINT;
+  radarFrames.forEach((f, k) => f.layer.setOpacity(k === i ? op : 0));
+  const t = radarFrames[i] && new Date(radarFrames[i].t);
+  if (t) document.getElementById('radarBadge').innerHTML = `Radar <b>${esc(t.toLocaleTimeString('en-US',
+      {hour:'numeric', minute:'2-digit', timeZone:'America/New_York'}))}</b>${i === radarFrames.length - 1 ? ' · latest' : ''}`;
+}
+function radarTick() {                    // bold loop, slow enough to follow the storms
+  clearTimeout(radarTimer);
+  if (!radarFrames.length || !radarMode) return;
+  const last = radarIdx === radarFrames.length - 1;
+  const wait = last ? 3000 : 1400;
+  radarTimer = setTimeout(() => { radarFrame((radarIdx + 1) % radarFrames.length); radarTick(); }, wait);
+}
+function radarShow() {                    // every 5 minutes: the whole peninsula, radar bold, about 45 s
+  radarMode = true; radarLast = Date.now();
+  clearTimeout(rotateTimer);
+  if (ring) { map.removeLayer(ring); ring = null; }
+  map.closePopup();
+  mapEl.classList.add('radar-show');
+  map.flyToBounds(OVERVIEW, {duration:1.6});
+  document.getElementById('rotateInfo').textContent = 'Radar · last 2 hours';
+  radarLayersOn();
+  setTimeout(() => { if (radarMode) { radarFrame(0); radarTick(); } }, 1800);   // after the zoom-out
+  radarEndTimer = setTimeout(radarDone, RADAR_SHOW);
+}
+function radarStop() {                    // back to the faint loop (a new call can also end the show early)
+  if (!radarMode) return false;
+  radarMode = false; clearTimeout(radarEndTimer);
+  mapEl.classList.remove('radar-show');
+  clearTimeout(radarTimer);
+  radarLayersOn(); radarFrame(radarFrames.length - 1);
+  return true;
+}
+function radarDone() {
+  radarStop();
+  showingArea = false;
+  if (focusId && incidents.some(i => i.id === focusId)) focus(focusId, true);
+  else if (incidents.length) focus(incidents[0].id, true);
+  else if (!showArea()) overview();
+}
+refreshRadar(); radarFrame(radarFrames.length - 1);
+setInterval(() => { refreshRadar(); if (!radarMode) radarFrame(radarFrames.length - 1); }, 5 * 60e3);
+setInterval(() => { if (!radarMode && Date.now() - radarLast >= RADAR_EVERY) radarShow(); }, 5000);
 
 // ---------- bottom crawl ----------
 const fmtEnd = t => t ? new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York', weekday:'short'}) : '';
@@ -616,6 +699,7 @@ function interval(n) {
 }
 
 function focus(id, restartTimer) {
+  radarStop();
   const i = incidents.find(x => x.id === id);
   if (!i) return overview();
   focusId = id;
@@ -632,6 +716,7 @@ function focus(id, restartTimer) {
 }
 
 function overview() {
+  radarStop();
   focusId = null;
   if (ring) { map.removeLayer(ring); ring = null; }
   map.closePopup();
@@ -656,6 +741,7 @@ const AREA_SECS = 25;
 const areaEvery = () => incidents.length <= 2 ? 1 : incidents.length <= 6 ? 2 : 3;   // calls between areas
 function showArea() {
   if (!wxList.length) return false;
+  radarStop();
   wxIdx = (wxIdx + 1) % wxList.length;
   const a = wxList[wxIdx];
   const layer = L.featureGroup([...(a.shapes || []).map(g => L.geoJSON(g)), ...(a.rings || []).map(r => L.polygon(r))]);
@@ -689,6 +775,7 @@ function step() {
 
 function schedule() {
   clearTimeout(rotateTimer);
+  if (radarMode) return;                  // the radar show resumes the rotation when it ends
   const cur = incidents.find(i => i.id === focusId);
   let secs = showingArea ? AREA_SECS : cur ? dwell(cur, incidents.length) : interval(incidents.length);
   const info = document.getElementById('rotateInfo');
