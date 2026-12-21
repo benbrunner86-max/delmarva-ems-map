@@ -501,82 +501,171 @@ _RL_STREET = re.compile(r"(\d{1,6}(?:-\d+)?\s+(?:[NSEW]\.?\s+)?[A-Za-z.' ]+?\s(?
                         r"Way|Hwy|Highway|Blvd|Pl|Place|Byp|Pike|Cir|Ter|Pkwy|Trl|Sq)\b(?:\s+[NSEW]\b)?)", re.I)
 
 
+_RL_DATE = re.compile(r"\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,?\s+([A-Z][a-z]+),?\s+(\d{1,2}),?\s+(\d{4})\s*@\s*(\d{1,2}):(\d{2})")
+_RL_LABELS = r"(?:Nature|Location|Address|City|Cross Streets)"
+_RL_STOP = re.compile(r"\s*(?:" + _RL_LABELS + r"\s*:|Date\s*:|Show On Map|Show Map|Map it|Details|Go Back|View All|"
+                      r"Full Run Log|Full Forecast|Photo Of|Hall Rental|WEATHER|Recent Alarms|\[\[|\||»|$)", re.I)
+
+
+def parse_run_log(page: str) -> list[dict]:
+    """Calls on a fire company's "Live Run Log" page (the Chief Web Design layout used by most volunteer
+    fire companies on Delmarva, in its several templates): date and time, nature, location, address,
+    town, cross streets and the call's detail page. Works on the page's text, so template details
+    (lists, tables, <hr> rules, labels on their own lines) don't matter."""
+    import html as _html
+    page = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", page)
+    page = re.sub(r'(?i)<a\b[^>]*href="([^"]*incidents/detail/\d+[^"]*)"[^>]*>', r" [[\1]] ", page)
+    page = re.sub(r"(?i)<br\s*/?>|</(?:p|div|li|h\d|tr|td)>", "\n", page)
+    text = _html.unescape(re.sub(r"<[^>]+>", " ", page)).replace("\xa0", " ")
+    text = re.sub(r"[ \t\r\f\v]+", " ", text)
+    text = re.sub(r"\s*\n\s*", "\n", text)
+    dates = list(_RL_DATE.finditer(text))
+    out, seen = [], set()
+    for i, m in enumerate(dates):
+        seg = text[m.end(): dates[i + 1].start() if i + 1 < len(dates) else m.end() + 600]
+        seg_flat = " ".join(seg.split())
+        f = {}
+        for lab in re.finditer(r"(" + _RL_LABELS + r")\s*:+\s*", seg_flat, re.I):
+            rest = seg_flat[lab.end():]
+            stop = _RL_STOP.search(rest)
+            val = rest[: stop.start() if stop else 160].strip(" ,|-")[:160]
+            f.setdefault(lab.group(1).lower(), val)
+        if not f.get("nature"):
+            continue
+        # the call's detail page: after its date on most templates, just before it on some
+        dets = [x.group(1) for x in re.finditer(r"\[\[([^\]]+)\]\]", seg)][:1] + \
+               [x.group(1) for x in re.finditer(r"\[\[([^\]]+)\]\]", text[max(0, m.start() - 200): m.start()])][-1:]
+        rec = {"month": m.group(1), "day": int(m.group(2)), "year": int(m.group(3)), "hour": int(m.group(4)),
+               "minute": int(m.group(5)), "nature": f["nature"], "location": f.get("location", ""),
+               "address": f.get("address", ""), "city": f.get("city", ""), "cross": f.get("cross streets", ""),
+               "details": dets, "when": f"{m.group(1)}, {m.group(2)} {m.group(3)} @ {m.group(4)}:{m.group(5)}"}
+        k = (m.group(0), rec["nature"].lower(), rec["address"].lower())
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(rec)
+    return out
+
+
+def run_log_time(rec: dict) -> float | None:
+    from zoneinfo import ZoneInfo
+    for fmt in ("%B", "%b"):
+        try:
+            mon = datetime.strptime(rec["month"][:9] if fmt == "%B" else rec["month"][:3], fmt).month
+            return datetime(rec["year"], mon, rec["day"], rec["hour"], rec["minute"],
+                            tzinfo=ZoneInfo("America/New_York")).timestamp()
+        except ValueError:
+            continue
+    return None
+
+
+def run_log_town(rec: dict, default_county: str) -> tuple[str, str]:
+    """(town, county) of a run-log call, from its town, address or location; ('', default) if none."""
+    from .places import TOWNS
+    blob = " ".join([rec.get("city", ""), rec.get("address", ""), rec.get("location", "")])
+    state = "DE" if re.search(r",?\s*DE\b|\bDE\s*19\d{3}", blob) else "MD" if re.search(r",?\s*MD\b|\b21\d{3}\b", blob) \
+        else "VA" if re.search(r",?\s*VA\b|\b23\d{3}\b", blob) else ""
+    de = {"New Castle", "Kent (DE)", "Sussex"}
+    va = {"Accomack", "Northampton"}
+
+    def ok(c):
+        return not state or (state == "DE") == (c in de) and (state == "VA") == (c in va)
+    norm = lambda s: " " + " ".join(re.sub(r"[^a-z ]", " ", s.lower().replace("saint ", "st ")).split()) + " "
+    for part in (rec.get("city", ""), rec.get("address", ""), rec.get("location", "")):
+        if not part:
+            continue
+        t = norm(part)
+        best = None
+        for c in [default_county] + [x for x in TOWNS if x != default_county]:
+            if c not in TOWNS or not ok(c):
+                continue
+            for name in TOWNS[c]:
+                k = norm(name)
+                pos = t.rfind(k)
+                if pos >= 0 and (best is None or pos + len(k) > best[0] or (pos + len(k) == best[0] and len(k) > best[3])):
+                    best = (pos + len(k), name, c, len(k))
+        if best:
+            return best[1], best[2]
+    return "", default_county
+
+
 class RunLogFeed(_Poller):
-    """A fire company's public 'Live Run Log' page (St. Michaels FD and similar fire-company sites):
-    date/time, nature, location and address of each call, with a map pin on each call's detail page.
-    Medical calls on these pages list only the town."""
-    every = 120
+    """A fire company's public 'Live Run Log' page: date/time, nature, location and address of each call,
+    with a map pin on each call's detail page. Medical calls on these pages list only the town."""
+    every = 300
 
     def __init__(self, name: str, url: str, county: str, max_age_minutes: int = 120):
         super().__init__()
         self.name, self.url, self.county, self.max_age = name, url, county, max_age_minutes * 60
         self.done: dict[str, str] = {}
+        self._waited = False
 
     async def fetch(self) -> list[Report]:
-        from zoneinfo import ZoneInfo
+        import random
+        if not self._waited:                       # spread the fire companies' sites over the poll interval
+            self._waited = True
+            await asyncio.sleep(random.uniform(0, self.every))
         base = re.match(r"https?://[^/]+", self.url).group(0)
         out = []
         async with httpx.AsyncClient(timeout=20, follow_redirects=True,
                                      headers={"User-Agent": "DelmarvaEMSMap/1.0 (private dashboard)"}) as c:
             page = (await c.get(self.url)).text
-            for block in re.split(r"<hr\s*/?>", page):
-                h4 = re.search(r"<h4[^>]*>(.*?)</h4>", block, re.S)
-                m = _RL_DT.search(_strip(h4.group(1))) if h4 else None
-                if not m:
+            for rec in parse_run_log(page):
+                ts = run_log_time(rec)
+                if not ts or time.time() - ts > self.max_age or ts - time.time() > 3600:
                     continue
-                try:
-                    ts = datetime.strptime(f"{m.group(1)} {m.group(2)} {m.group(3)} {m.group(4)}:{m.group(5)}",
-                                           "%B %d %Y %H:%M").replace(tzinfo=ZoneInfo("America/New_York")).timestamp()
-                except ValueError:
+                nature = rec["nature"]
+                if nature.lower() in ("withheld", "stand by", "standby", "fire police", "assist", "drill"):
                     continue
-                if time.time() - ts > self.max_age:
-                    continue
-                fields = {k.strip().lower(): " ".join(_strip(v).split()) for k, v in
-                          re.findall(r"<strong>\s*([A-Za-z ]+?)\s*:\s*</strong>\s*(.*?)(?:<br|</p)", block, re.S)}
-                nature = fields.get("nature", "").strip()
-                if not nature:
-                    continue
-                key = f"runlog:{self.name}:{m.group(0)}:{nature}"
+                key = f"runlog:{self.name}:{int(ts)}:{nature}:{rec['address']}"
                 if key in self.done:
                     continue
-                addr = fields.get("address", "")
-                streets = _RL_STREET.findall(addr)
-                street = streets[-1].strip() if streets else ""
-                city = _known_town(fields.get("city", "") or addr or fields.get("location", ""), self.county)
-                place = fields.get("location", "")
-                for t in ("St Michaels", "Saint Michaels", "St. Michaels", city):
-                    if t and place.lower().startswith(t.lower()):
-                        place = place[len(t):].strip(" -")
-                if place.lower() in ("", city.lower()):
+                city, county = run_log_town(rec, self.county)
+                addr = re.sub(r"\s*,?\s*(?:DE|MD|VA)\s*\d{0,5}\s*$", "", rec["address"]).strip(" ,")
+                if city and addr.lower().endswith(city.lower()):
+                    addr = addr[: -len(city)].strip(" ,")
+                street, xroad = addr, ""
+                if re.search(r"\s+and\s+", addr, re.I):
+                    street, xroad = [x.strip() for x in re.split(r"\s+and\s+", addr, 1, flags=re.I)]
+                cross = rec["cross"].replace(",", " /")
+                if not xroad and cross:
+                    xroad = cross.split("/")[0].strip()
+                place = rec["location"]
+                if " - " in place:                       # "Wt Chipman - Harrington": business, then town
+                    place = place.rsplit(" - ", 1)[0].strip()
+                if city and place.lower() in (city.lower(), "") or re.fullmatch(r"[\d\s()-]+", place or ""):
                     place = ""
-                cross = fields.get("cross streets", "")
-                cross = " / ".join(re.sub(r"^[A-Za-z ]*?\d[\d-]*\s+", "", x).strip() for x in cross.split("/")) if cross else ""
                 lat = lon = None
-                det = re.search(r'href="(/incidents/detail/\d+)"', block)
-                if det:
+                for det in (rec["details"] if street and _category_word(nature) != "medical" else []):
                     try:
-                        d = (await c.get(base + det.group(1))).text
-                        ll = re.search(r"(3[789]\.\d{4,})\s*,\s*(-7[5-7]\.\d{4,})", d)
-                        if ll:
-                            lat, lon = float(ll.group(1)), float(ll.group(2))
+                        d = (await c.get(det if det.startswith("http") else base + det)).text
                     except httpx.HTTPError:
-                        pass
-                parts = [x for x in cross.split(" / ") if x] if cross else []
-                if len(parts) >= 2:
-                    street, xroad = parts[0], parts[1]
-                else:
-                    xroad = ""
-                f = {"nature": nature, "city": _town(city), "street": street,
-                     "crossroad": xroad,
-                     "landmark": place, "county": self.county}
-                where = f"{street_name_only(street)} at {xroad}" if xroad else street_name_only(street)
+                        continue
+                    if rec["when"] not in " ".join(re.sub(r"<[^>]+>", " ", d).split()):
+                        continue                         # that page is a different call
+                    ll = re.search(r"(3[789]\.\d{4,})\s*,\s*(-7[5-7]\.\d{4,})", d)
+                    if ll:
+                        lat, lon = float(ll.group(1)), float(ll.group(2))
+                    break
+                f = {"nature": nature, "city": city, "street": street, "crossroad": xroad,
+                     "landmark": place, "county": county}
+                where = f"{street_name_only(street)} at {xroad}" if xroad and street else street_name_only(street)
                 text = nature + (f" at {place}" if place else "") + (f", {where}" if where else "") \
                     + (f", {city}" if city else "")
                 f["text"] = text
                 self.done[key] = text
-                out.append(Report("Calls", self.name, text, county=self.county, posted_at=ts, key=key,
+                out.append(Report("Calls", self.name, text, county=county, posted_at=ts, key=key,
                                   lat=lat, lon=lon, fields=f))
         return out
+
+
+def _category_word(nature: str) -> str:
+    t = nature.lower()
+    if any(w in t for w in ("crash", "collision", "accident", "vehicle", "mva")):
+        return "crash"
+    if any(w in t for w in ("fire", "smoke", "alarm", "gas", "hazmat", "rescue", "wires")):
+        return "fire"
+    return "medical"
 
 
 def street_name_only(street: str) -> str:
@@ -623,7 +712,20 @@ def build_feeds(cfg: dict) -> list:
     for cp in calls:
         out.append(CallsPageFeed(cp["name"], cp["url"], cp.get("max_age_minutes", 180)))
     run_logs = feeds_cfg.get("run_logs")
-    for rl in (DEFAULT_RUN_LOGS if run_logs is None else run_logs):
+    run_logs = list(DEFAULT_RUN_LOGS if run_logs is None else run_logs)
+    if feeds_cfg.get("find_run_logs", True):
+        try:                                   # fire companies found by tools/find_runlogs.py on the server
+            import json as _json
+            from pathlib import Path as _P
+            found = _P(__file__).with_name("run_logs.json")
+            if found.exists():
+                have = {re.sub(r"^https?://(www\.)?", "", r["url"]).split("/")[0].lower() for r in run_logs}
+                for r in _json.loads(found.read_text()):
+                    if re.sub(r"^https?://(www\.)?", "", r["url"]).split("/")[0].lower() not in have:
+                        run_logs.append(r)
+        except Exception as e:
+            log.warning("run_logs.json not read: %s", e)
+    for rl in run_logs:
         out.append(RunLogFeed(rl["name"], rl["url"], rl.get("county", "Talbot"), rl.get("max_age_minutes", 120)))
     # News sites are not used: only incident reports (dispatch logs, road agencies, radio, official alerts).
     # A news story can be old, from another place with the same name, or vague about where it happened.

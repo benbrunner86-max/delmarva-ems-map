@@ -142,6 +142,14 @@ if [[ ! -f "$APP_DIR/web/roads-full.js" ]] || [[ -n "$(find "$APP_DIR/web/roads-
   chown -R delmarva: "$APP_DIR/web" "$APP_DIR/scanmap" 2>/dev/null || true
 fi
 
+# ---------------------------------------------------------------- fire companies' run logs
+# finds the fire companies on Delmarva that post a public "Live Run Log" (weekly; runs in the background
+# and restarts the bot when it's done, so the install doesn't wait for it)
+if [[ ! -f "$APP_DIR/scanmap/run_logs.json" ]] || [[ -n "$(find "$APP_DIR/scanmap/run_logs.json" -mtime +7 2>/dev/null)" ]]; then
+  say "Looking for fire companies' live run logs in the background (about 10 minutes)…"
+  nohup bash -c "sudo -u delmarva '$APP_DIR/venv/bin/python' '$APP_DIR/tools/find_runlogs.py' > /var/log/delmarva-runlogs.log 2>&1 && systemctl restart delmarva-ems" >/dev/null 2>&1 &
+fi
+
 # ---------------------------------------------------------------- bot service
 say "Setting up the bot service…"
 cat > /etc/systemd/system/delmarva-ems.service <<EOF

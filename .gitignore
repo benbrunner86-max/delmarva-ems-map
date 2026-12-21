@@ -6,3 +6,4 @@ venv/
 web/roads-full.js
 web/places-full.js
 scanmap/places_osm.json
+scanmap/run_logs.json
