@@ -483,7 +483,7 @@ function drawAlerts(alerts) {
 }
 
 // ---------- radar: the last 2 hours of NWS NEXRAD, looping ----------
-// Base reflectivity mosaic of the National Weather Service radars, served by the Iowa Environmental
+// Precipitation only. Base reflectivity mosaic of the National Weather Service radars, served by the Iowa Environmental
 // Mesonet (Iowa State University) as a time-aware map service. 13 frames, 10 minutes apart.
 // Normally the latest radar image sits faintly under everything. Every 5 minutes the map pulls back to
 // all of Delmarva and plays the 2-hour loop bold for about 45 seconds, then the call rotation picks up
@@ -495,6 +495,35 @@ const radarBadge = L.control({position:'topright'});
 radarBadge.onAdd = () => { const d = L.DomUtil.create('div', 'radarBadge'); d.id = 'radarBadge'; return d; };
 radarBadge.addTo(map);
 map.attributionControl.addAttribution('Radar: NWS NEXRAD via Iowa Environmental Mesonet');
+// Radar tiles with the weakest echoes removed: the faint grey/blue returns (ground clutter, birds,
+// virga that never reaches the ground) are dropped, keeping about 13 dBZ and up: rain, snow, storms.
+const RadarLayer = L.GridLayer.extend({
+  options: {tileSize: 512},
+  createTile(coords, done) {
+    const size = this.getTileSize(), tile = document.createElement('canvas');
+    tile.width = size.x; tile.height = size.y;
+    const b = this._tileCoordsToBounds(coords), P = L.CRS.EPSG3857;
+    const sw = P.project(b.getSouthWest()), ne = P.project(b.getNorthEast());
+    const url = `${RADAR_URL}?service=WMS&request=GetMap&version=1.1.1&layers=nexrad-n0q-wmst&styles=&format=image/png` +
+      `&transparent=true&srs=EPSG:3857&width=${size.x}&height=${size.y}&TIME=${this.options.time}` +
+      `&bbox=${sw.x},${sw.y},${ne.x},${ne.y}`;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const g = tile.getContext('2d'); g.drawImage(img, 0, 0, size.x, size.y);
+        const px = g.getImageData(0, 0, size.x, size.y), d = px.data;
+        for (let i = 0; i < d.length; i += 4)
+          if (d[i + 3] && d[i + 2] > d[i] + 30 && (d[i + 1] < 200 || d[i + 2] > d[i + 1])) d[i + 3] = 0;
+        g.putImageData(px, 0, 0);
+      } catch (e) {}
+      done(null, tile);
+    };
+    img.onerror = () => done(null, tile);
+    img.src = url;
+    return tile;
+  },
+});
 function radarTimes() {
   const step = 10 * 60e3, latest = Math.floor((Date.now() - 10 * 60e3) / step) * step;
   return Array.from({length:13}, (_, k) => latest - (12 - k) * step);
@@ -503,9 +532,9 @@ function refreshRadar() {
   const want = radarTimes();
   const keep = radarFrames.filter(f => want.includes(f.t));
   radarFrames.filter(f => !want.includes(f.t)).forEach(f => map.removeLayer(f.layer));
-  radarFrames = want.map(t => keep.find(f => f.t === t) || {t, layer: L.tileLayer.wms(RADAR_URL, {
-    layers:'nexrad-n0q-wmst', format:'image/png', transparent:true, TIME:new Date(t).toISOString().slice(0, 16) + ':00Z',
-    pane:'radarPane', opacity:0, tileSize:512, zoomOffset:-1, keepBuffer:1, updateWhenIdle:true, updateWhenZooming:false})});
+  radarFrames = want.map(t => keep.find(f => f.t === t) || {t, layer: new RadarLayer({
+    time:new Date(t).toISOString().slice(0, 16) + ':00Z',
+    pane:'radarPane', opacity:0, keepBuffer:1, updateWhenIdle:true, updateWhenZooming:false})});
   radarLayersOn();
   if (!radarMode) radarIdx = radarFrames.length - 1;
 }
