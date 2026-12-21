@@ -182,7 +182,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 .lbl.bridge{color:#ffcf99;font:600 11px Inter,sans-serif}
 .lbl.bridge::before{content:"";display:inline-block;width:12px;height:4px;border:2px solid #ffcf99;border-width:2px 0;margin-right:4px;vertical-align:1px}
 #map.z-low .lbl.minor,#map.z-low .lbl.bridge{display:none}
-#map.z-mid .lbl.tiny{display:none}
+#map.z-mid .lbl.minor,#map.z-low .lbl.minor{display:none}
 #map.z-far .lbl:not(.anchor),#map.z-far .cty{display:none}
 #map.tt .lbl.town{display:none}
 #map:not(.z-low) .cty{display:none}
@@ -340,11 +340,11 @@ if (typeof LABELS !== 'undefined') {
     'Cambridge','Seaford','Georgetown','Rehoboth Beach','Salisbury','Ocean City','Princess Anne','Crisfield','Chincoteague',
     'Accomac','Exmore','Cape Charles','Stevensville']);
   for (const [n, la, lo, major] of LABELS.towns) lbl([la, lo], 'town ' + (major ? 'major' : 'minor') + (ANCHOR.has(n) ? ' anchor' : ''), n);
-  // every other city, town and village on the peninsula (OpenStreetMap); villages only when zoomed in
+  // other cities and towns on the peninsula (OpenStreetMap). Villages, hamlets and developments are left off.
   if (typeof PLACES_FULL !== 'undefined') {
-    const near = (la, lo) => LABELS.towns.some(t => Math.abs(t[1] - la) < .02 && Math.abs(t[2] - lo) < .025);
+    const near = (la, lo) => LABELS.towns.some(t => Math.abs(t[1] - la) < .03 && Math.abs(t[2] - lo) < .04);
     for (const [n, la, lo, rank] of PLACES_FULL)
-      if (!near(la, lo)) lbl([la, lo], 'town ' + (rank >= 2 ? 'major' : rank === 1 ? 'minor' : 'minor tiny'), n);
+      if (rank >= 2 && !near(la, lo)) lbl([la, lo], 'town minor', n);
   }
   const bigWater = /Bay$|Ocean|Sound$|Choptank River$|Nanticoke/;
   const OPEN_WATER = /^(Chesapeake Bay|Delaware Bay|Atlantic Ocean)$/;
