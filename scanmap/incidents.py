@@ -49,6 +49,7 @@ class Incident:
     chart_key: str = ""              # linked CHART traffic event, if any
     reports: list = field(default_factory=list)   # "Also reported" entries
     forget: bool = False             # unconfirmed slowdown: dropped from the 24-hour list when it clears
+    extra_keys: list = field(default_factory=list)   # road-feed events merged into this one
     alarm: int | None = None         # fires only: 1st, 2nd, 3rd alarm...
     traffic_impact: bool = False
     traffic_note: str = ""
@@ -74,7 +75,40 @@ class Incident:
             "street_name": street_name(self.street) if self.category == "fire" else "",
             "cross_streets": self.cross_streets if (self.category == "crash" or self.source == "CHART") else "",
             "landmark": self.landmark if self.category == "crash" else "",
+            "match_street": (self.street or "").lower(),          # for spotting duplicates; not shown
         }
+
+
+def _get(x, k, default=None):
+    return x.get(k, default) if isinstance(x, dict) else getattr(x, k, default)
+
+
+def same_event(a, b) -> bool:
+    """Two reports that are very probably the same incident (a duplicate):
+    fires and road incidents within about half a mile and an hour of each other; medical calls only
+    when they're at the same street within 20 minutes (two ambulance calls in one town are often
+    different people)."""
+    import math
+    la1, lo1, la2, lo2 = _get(a, "lat"), _get(a, "lon"), _get(b, "lat"), _get(b, "lon")
+    if None in (la1, lo1, la2, lo2):
+        return False
+    miles = math.hypot((la1 - la2) * 69.0, (lo1 - lo2) * 54.0)
+    dt = abs((_get(a, "first_called") or 0) - (_get(b, "first_called") or 0))
+    ca, cb = _get(a, "category", ""), _get(b, "category", "")
+    road = {"crash", "other"}
+    if ca == "medical" or cb == "medical":
+        if ca != cb or dt > 20 * 60:
+            return False
+        sa = (_get(a, "match_street") or (_get(a, "street") or "")).lower()
+        sb = (_get(b, "match_street") or (_get(b, "street") or "")).lower()
+        same_nature = (_get(a, "nature") or "").lower() == (_get(b, "nature") or "").lower()
+        return (bool(sa) and sa == sb and miles <= 0.3) or (same_nature and miles <= 0.05)
+    if not (ca == cb or (ca in road and cb in road)):
+        return False
+    return dt <= 60 * 60 and miles <= (0.4 if ca == "fire" else 0.5)
+
+
+_PHASE_RANK = {"active": 3, "traffic": 2, "under_control": 1, "cleared": 0}
 
 
 class IncidentBoard:
@@ -140,7 +174,19 @@ class IncidentBoard:
                 row["cleared_local"] = local_time(v["cleared_at"])
                 row["phase"] = "cleared"
             out.append(row)
-        return sorted(out, key=lambda d: -d.get("first_called", 0))
+        # duplicates (same incident reported twice): one row, the most current one, earliest time
+        kept: list[dict] = []
+        for row in sorted(out, key=lambda d: d.get("first_called", 0)):
+            twin = next((k for k in kept if same_event(k, row)), None)
+            if twin is None:
+                kept.append(row)
+                continue
+            first = min(twin.get("first_called", 0), row.get("first_called", 0))
+            if _PHASE_RANK.get(row.get("phase"), 0) > _PHASE_RANK.get(twin.get("phase"), 0):
+                kept[kept.index(twin)] = twin = row
+            twin["first_called"] = first
+            twin["first_called_local"] = local_time(first)
+        return sorted(kept, key=lambda d: -d.get("first_called", 0))
 
     def on_map(self) -> list[dict]:
         return [i.public() for i in self.items.values() if i.phase in ("active", "traffic")]
@@ -151,7 +197,11 @@ class IncidentBoard:
             return
         inc.last_heard = time.time()
         if rep.source == "CHART":
-            inc.chart_key = rep.key
+            if rep.key and rep.key != inc.chart_key and rep.key not in inc.extra_keys:
+                if inc.chart_key:
+                    inc.extra_keys.append(rep.key)
+                else:
+                    inc.chart_key = rep.key
             if rep.lanes:
                 inc.traffic_note = rep.lanes
                 inc.traffic_impact = True
@@ -174,12 +224,19 @@ class IncidentBoard:
         return None
 
     def by_chart(self, key: str):
-        return next((i for i in self.items.values() if i.chart_key == key), None)
+        return next((i for i in self.items.values() if i.chart_key == key or key in i.extra_keys), None)
 
     async def chart_closed(self, key: str):
         """CHART says the road event is over."""
         inc = self.by_chart(key)
         if not inc:
+            return
+        # one of several merged road events ended; the incident stays while the others are open
+        if key in inc.extra_keys:
+            inc.extra_keys.remove(key)
+            return
+        if inc.extra_keys:
+            inc.chart_key = inc.extra_keys.pop(0)
             return
         if inc.source == "Speeds" and not any(r.get("source") != "Speeds" for r in inc.reports):
             # a slowdown nothing else confirmed: off the map and out of the 24-hour list 2 minutes after
@@ -205,9 +262,9 @@ class IncidentBoard:
         same road event (CHART / DelDOT / TomTom / sensor key) isn't put back while it stays open."""
         inc = self.items.pop(inc_id, None)
         rec = self.history.pop(inc_id, None)
-        key = (inc.chart_key if inc else (rec or {}).get("chart_key")) or ""
-        if key:
-            self.removed_keys.add(key)
+        for key in ([inc.chart_key] + inc.extra_keys) if inc else []:
+            if key:
+                self.removed_keys.add(key)
         if not inc and not rec:
             return False
         log.info("Removed by hand: %s", inc_id)
@@ -217,6 +274,31 @@ class IncidentBoard:
     async def add(self, inc: Incident, transcript: str):
         if inc.chart_key and inc.chart_key in self.removed_keys:
             return                                       # removed by hand earlier
+        dup = next((i for i in self.items.values() if i.id != inc.id and same_event(i, inc)), None)
+        if dup:                                          # same incident from another report: fold it in
+            if inc.chart_key and inc.chart_key != dup.chart_key and inc.chart_key not in dup.extra_keys:
+                if dup.chart_key:
+                    dup.extra_keys.append(inc.chart_key)
+                else:
+                    dup.chart_key = inc.chart_key
+            if inc.traffic_impact and not dup.traffic_impact:
+                dup.traffic_impact, dup.traffic_note = True, inc.traffic_note
+            for k in ("cross_streets", "street", "landmark", "business"):
+                if not getattr(dup, k) and getattr(inc, k):
+                    setattr(dup, k, getattr(inc, k))
+            dup.first_called = min(dup.first_called, inc.first_called)
+            dup.last_heard = time.time()
+            entry = {"source": inc.source, "author": inc.source, "text": (inc.nature + (": " + inc.details if inc.details else ""))[:140],
+                     "url": "", "official": True, "time": local_time(inc.first_called)}
+            if not any(e.get("text") == entry["text"] for e in dup.reports):
+                dup.reports.append(entry)
+            log.info("Duplicate folded into %s: %s", dup.id, inc.nature)
+            await self.on_change(self.snapshot(), focus=None)
+            return
+        # the same incident already came and went in the last hour (a feed listing it again): skip
+        if any(r.get("cleared_at") and same_event(r, inc) for r in self.history.values()):
+            log.info("Duplicate of a cleared call skipped: %s", inc.nature)
+            return
         inc.transcripts.append(transcript)
         self.items[inc.id] = inc
         await self.on_change(self.snapshot(), focus=inc.id)
