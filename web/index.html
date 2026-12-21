@@ -606,7 +606,8 @@ function drawCrawl(cond, sample) {
   const pub = cond.public_alerts || [];
   const shortWhere = w => { const parts = String(w || 'Bay waters').split(';').map(x => x.trim()).filter(Boolean);
     return parts[0] + (parts.length > 1 ? ` and ${parts.length - 1} more area${parts.length > 2 ? 's' : ''}` : ''); };
-  const wx = (cond.alerts || []).filter(a => a.kind === 'warning' || minorWindow()).sort((x, y) => ({warning:0, watch:1, advisory:2}[x.kind] - {warning:0, watch:1, advisory:2}[y.kind]));
+  const CRAWL_SKIP = new Set(['Small Craft Advisory']);          // map only, never in the crawl
+  const wx = (cond.alerts || []).filter(a => !CRAWL_SKIP.has(a.event) && (a.kind === 'warning' || minorWindow())).sort((x, y) => ({warning:0, watch:1, advisory:2}[x.kind] - {warning:0, watch:1, advisory:2}[y.kind]));
   const wxItem = a => { const c = wxColor(a);
     if (a.kind === 'advisory') return `<span><b class="w" style="background:transparent;color:${c};border:1.5px dotted ${c}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`;
     return `<span><b class="w" style="background:${c};color:${inkOn(c)}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`; };
