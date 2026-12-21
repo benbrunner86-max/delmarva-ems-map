@@ -20,6 +20,22 @@ button:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
 /* 16:9 frame: the stream view (and ?fit) is laid out at exactly 1280x720, YouTube's player shape, and scaled to fit */
 html.fit169{background:#000}
 html.fit169 body{position:absolute;width:1280px;height:720px;transform-origin:0 0}
+/* in the 16:9 frame, bigger text so it reads on a phone watching the stream */
+html.fit169 #list b{font-size:15.5px}
+html.fit169 #list small{font-size:13px}
+html.fit169 #list .st,html.fit169 #list b .alarm{font-size:11px}
+html.fit169 aside h2{font-size:16.5px}
+html.fit169 .leaflet-popup-content{font-size:15px;min-width:250px;max-height:320px}
+html.fit169 .leaflet-popup-content h3{font-size:20px}
+html.fit169 .leaflet-popup-content .meta,html.fit169 .leaflet-popup-content .loc span,html.fit169 .leaflet-popup-content .also{font-size:13.5px}
+html.fit169 .leaflet-popup-content .also b{font-size:12.5px}
+html.fit169 .leaflet-popup-content .tag{font-size:13.5px}
+html.fit169 #crawl{height:46px}
+html.fit169 #crawl .lab{font-size:17px}
+html.fit169 #crawl .track>.copy>span{font-size:18.5px}
+html.fit169 .stat{font-size:15px}
+html.fit169 .stat .num{font-size:28px}
+html.fit169 .legend{font-size:13px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
