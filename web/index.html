@@ -17,6 +17,9 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-
 h1,h2,.num{font-family:Outfit,Inter,sans-serif}
 button{font:inherit;color:inherit;cursor:pointer}
 button:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+/* 16:9 frame: the stream view (and ?fit) is laid out at exactly 1280x720, YouTube's player shape, and scaled to fit */
+html.fit169{background:#000}
+html.fit169 body{position:absolute;width:1280px;height:720px;transform-origin:0 0}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -221,6 +224,24 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 <script src="roads-full.js"></script>
 <script src="places-full.js"></script>
 <script>
+// The public stream view, or any view with ?fit, is drawn as an exact 16:9 frame (1280x720, the stream's own
+// size) and scaled to fill the window, with black bars if the window is another shape. So what you see in a
+// browser is exactly what YouTube shows.
+(function () {
+  const want = location.pathname.includes('/public/') || /[?&]fit\b/.test(location.search);
+  if (!want || /[?&]nofit\b/.test(location.search)) return;
+  document.documentElement.classList.add('fit169');
+  const W = 1280, H = 720;
+  function fit() {
+    const k = Math.min(innerWidth / W, innerHeight / H);
+    const b = document.body;
+    b.style.transform = `scale(${k})`;
+    b.style.left = Math.round((innerWidth - W * k) / 2) + 'px';
+    b.style.top = Math.round((innerHeight - H * k) / 2) + 'px';
+  }
+  if (document.body) fit(); else document.addEventListener('DOMContentLoaded', fit);
+  addEventListener('resize', fit);
+})();
 {
 const MI = 1609.344;
 const OVERVIEW = [[37.05,-76.30],[39.85,-74.98]];   // the whole Delmarva peninsula
