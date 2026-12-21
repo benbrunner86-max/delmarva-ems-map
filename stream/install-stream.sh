@@ -89,7 +89,13 @@ UNIT
 loginctl enable-linger streamer 2>/dev/null || true
 systemctl daemon-reload
 systemctl enable delmarva-stream
-systemctl restart delmarva-stream
+# stream/HOLD in the repo: set everything up but don't go live yet (another broadcast is still on the air;
+# it gets ended first, then: sudo systemctl start delmarva-stream)
+if [[ -f "$(dirname "$0")/HOLD" ]]; then
+  echo "Stream installed and ready, holding: start it with  sudo systemctl start delmarva-stream"
+else
+  systemctl restart delmarva-stream
+fi
 
 say "Done. The stream starts in about 30 seconds."
 cat <<TXT
