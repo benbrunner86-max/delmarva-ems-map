@@ -183,6 +183,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 .lbl.bridge::before{content:"";display:inline-block;width:12px;height:4px;border:2px solid #ffcf99;border-width:2px 0;margin-right:4px;vertical-align:1px}
 #map.z-low .lbl.minor,#map.z-low .lbl.bridge{display:none}
 #map.z-mid .lbl.tiny{display:none}
+#map.z-far .lbl:not(.anchor),#map.z-far .cty{display:none}
 #map.tt .lbl.town{display:none}
 #map:not(.z-low) .cty{display:none}
 #map.z-mid .lbl.minor{font-size:11px}
@@ -334,7 +335,11 @@ map.getPane('labelPane').style.pointerEvents = 'none';
 if (typeof LABELS !== 'undefined') {
   const lbl = (ll, cls, text) => L.marker(ll, {pane:'labelPane', interactive:false, keyboard:false,
     icon:L.divIcon({className:'', html:`<div class="lbl ${cls}">${esc(text)}</div>`, iconSize:[0,0]})}).addTo(map);
-  for (const [n, la, lo, major] of LABELS.towns) lbl([la, lo], 'town ' + (major ? 'major' : 'minor'), n);
+  // anchor towns: the only ones named when the whole peninsula is in view
+  const ANCHOR = new Set(['Wilmington','Elkton','Middletown','Chestertown','Dover','Centreville','Easton','Denton','Milford',
+    'Cambridge','Seaford','Georgetown','Rehoboth Beach','Salisbury','Ocean City','Princess Anne','Crisfield','Chincoteague',
+    'Accomac','Exmore','Cape Charles','Stevensville']);
+  for (const [n, la, lo, major] of LABELS.towns) lbl([la, lo], 'town ' + (major ? 'major' : 'minor') + (ANCHOR.has(n) ? ' anchor' : ''), n);
   // every other city, town and village on the peninsula (OpenStreetMap); villages only when zoomed in
   if (typeof PLACES_FULL !== 'undefined') {
     const near = (la, lo) => LABELS.towns.some(t => Math.abs(t[1] - la) < .02 && Math.abs(t[2] - lo) < .025);
@@ -342,11 +347,12 @@ if (typeof LABELS !== 'undefined') {
       if (!near(la, lo)) lbl([la, lo], 'town ' + (rank >= 2 ? 'major' : rank === 1 ? 'minor' : 'minor tiny'), n);
   }
   const bigWater = /Bay$|Ocean|Sound$|Choptank River$|Nanticoke/;
-  for (const [n, la, lo] of LABELS.water) lbl([la, lo], 'water' + (bigWater.test(n) ? '' : ' minor'), n);
+  const OPEN_WATER = /^(Chesapeake Bay|Delaware Bay|Atlantic Ocean)$/;
+  for (const [n, la, lo] of LABELS.water) lbl([la, lo], 'water' + (bigWater.test(n) ? '' : ' minor') + (OPEN_WATER.test(n) ? ' anchor' : ''), n);
   for (const [n, la, lo] of LABELS.bridges) lbl([la, lo], 'bridge', n);
 }
 const mapEl = document.getElementById('map');
-const zoomClass = () => { const z = map.getZoom(); mapEl.classList.toggle('z-low', z < 9); mapEl.classList.toggle('z-mid', z >= 9 && z < 10.5); };
+const zoomClass = () => { const z = map.getZoom(); mapEl.classList.toggle('z-far', z < 8.4); mapEl.classList.toggle('z-low', z < 9); mapEl.classList.toggle('z-mid', z >= 9 && z < 10.5); };
 map.on('zoomend', zoomClass); zoomClass();
 
 // ---------- legend ----------
