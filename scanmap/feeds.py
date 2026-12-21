@@ -657,12 +657,18 @@ def run_log_time(rec: dict) -> float | None:
     return None
 
 
-def run_log_town(rec: dict, default_county: str) -> tuple[str, str]:
-    """(town, county) of a run-log call, from its town, address or location; ('', default) if none."""
-    from .places import TOWNS
+def run_log_state(rec: dict) -> str:
     blob = " ".join([rec.get("city", ""), rec.get("address", ""), rec.get("location", "")])
-    state = "DE" if re.search(r",?\s*DE\b|\bDE\s*19\d{3}", blob) else "MD" if re.search(r",?\s*MD\b|\b21\d{3}\b", blob) \
+    return "DE" if re.search(r",?\s*DE\b|\bDE\s*19\d{3}", blob) else "MD" if re.search(r",?\s*MD\b|\b21\d{3}\b", blob) \
         else "VA" if re.search(r",?\s*VA\b|\b23\d{3}\b", blob) else ""
+
+
+def run_log_town(rec: dict, default_county: str, site_state: str = "") -> tuple[str, str]:
+    """(town, county) of a run-log call, from its town, address or location; ('', default) if none.
+    Town names repeat across state lines (Georgetown MD and DE), so a call with no state of its own
+    is matched in the fire company's state."""
+    from .places import TOWNS
+    state = run_log_state(rec) or site_state
     de = {"New Castle", "Kent (DE)", "Sussex"}
     va = {"Accomack", "Northampton"}
 
@@ -692,9 +698,11 @@ class RunLogFeed(_Poller):
     with a map pin on each call's detail page. Medical calls on these pages list only the town."""
     every = 300
 
-    def __init__(self, name: str, url: str, county: str, max_age_minutes: int = 120):
+    def __init__(self, name: str, url: str, county: str, max_age_minutes: int = 120, state: str = ""):
         super().__init__()
         self.name, self.url, self.county, self.max_age = name, url, county, max_age_minutes * 60
+        self.state = state or ("DE" if county in ("New Castle", "Kent (DE)", "Sussex") else
+                               "VA" if county in ("Accomack", "Northampton") else "MD")
         self.done: dict[str, str] = {}
         self._waited = False
 
@@ -718,7 +726,7 @@ class RunLogFeed(_Poller):
                 key = f"runlog:{self.name}:{int(ts)}:{nature}:{rec['address']}"
                 if key in self.done:
                     continue
-                city, county = run_log_town(rec, self.county)
+                city, county = run_log_town(rec, self.county, self.state)
                 addr = re.sub(r"\s*,?\s*(?:DE|MD|VA)\s*\d{0,5}\s*$", "", rec["address"]).strip(" ,")
                 if city and addr.lower().endswith(city.lower()):
                     addr = addr[: -len(city)].strip(" ,")
@@ -824,7 +832,8 @@ def build_feeds(cfg: dict) -> list:
         except Exception as e:
             log.warning("run_logs.json not read: %s", e)
     for rl in run_logs:
-        out.append(RunLogFeed(rl["name"], rl["url"], rl.get("county", "Talbot"), rl.get("max_age_minutes", 120)))
+        out.append(RunLogFeed(rl["name"], rl["url"], rl.get("county", "Talbot"), rl.get("max_age_minutes", 120),
+                              rl.get("state", "")))
     # News sites are not used: only incident reports (dispatch logs, road agencies, radio, official alerts).
     # A news story can be old, from another place with the same name, or vague about where it happened.
     import os

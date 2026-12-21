@@ -20,7 +20,7 @@ from pathlib import Path
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from scanmap.feeds import parse_run_log, run_log_time, run_log_town   # noqa: E402
+from scanmap.feeds import parse_run_log, run_log_state, run_log_time, run_log_town   # noqa: E402
 from scanmap.places import COUNTIES                                   # noqa: E402
 
 UA = "DelmarvaEMSMap/1.0 (private dashboard)"
@@ -79,9 +79,13 @@ def main():
             recs = parse_run_log(page)
             now = time.time()
             times = [t for t in (run_log_time(r) for r in recs) if t]
-            counties = collections.Counter(run_log_town(r, "")[1] for r in recs)
-            counties.pop("", None)
-            county = counties.most_common(1)[0][0] if counties else ""
+            states = collections.Counter(x for x in (run_log_state(r) for r in recs) if x)
+            state = states.most_common(1)[0][0] if states else ""
+            county = ""
+            for _ in range(2):                  # second pass: ties go to the county most calls are in
+                counties = collections.Counter(run_log_town(r, county, state)[1] for r in recs)
+                counties.pop("", None)
+                county = counties.most_common(1)[0][0] if counties else ""
             newest = max(times) if times else 0
             title = re.search(r"<title>(.*?)</title>", page, re.S | re.I)
             name = re.split(r"\s+[-|–]\s+", " ".join(title.group(1).split()))[0] if title else dom
@@ -89,10 +93,10 @@ def main():
                 parts = re.split(r"\s+[-|–]\s+", " ".join(title.group(1).split()))
                 name = parts[1] if len(parts) > 1 else dom
             ok = len(recs) >= 3 and county in COUNTIES and now - newest < 30 * 86400
-            print(f"  {dom}: {len(recs)} calls, county {county or '?'}, newest "
+            print(f"  {dom}: {len(recs)} calls, {state or '?'}, county {county or '?'}, newest "
                   f"{time.strftime('%m/%d', time.localtime(newest)) if newest else '-'}{'  KEPT' if ok else ''}")
             if ok:
-                kept.append({"name": name[:60], "url": url, "county": county})
+                kept.append({"name": name[:60], "url": url, "county": county, "state": state})
         # follow the links page of a seed or a Delmarva fire company to other fire companies
         for lp in (LINK_PAGES if dom in seeds or ok else ()):
             links = get(base + lp)
