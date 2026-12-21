@@ -151,8 +151,9 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 #crawl{position:relative;overflow:hidden;background:#07111d;border-top:1px solid var(--line);height:40px;display:flex;align-items:center;z-index:2}
 #crawl .lab{flex:none;height:100%;display:flex;align-items:center;padding:0 14px;background:var(--sky);color:#07111d;font:700 14px Outfit,sans-serif}
 #crawl .win{flex:1;overflow:hidden;height:100%;display:flex;align-items:center}
-#crawl .track{display:inline-flex;white-space:nowrap;animation:crawl var(--dur,60s) linear infinite;padding-left:24px}
-#crawl .track>span{flex:none;margin-right:28px;font-size:15px}
+#crawl .track{display:inline-flex;width:max-content;flex:none;white-space:nowrap;animation:crawl var(--dur,60s) linear infinite;will-change:transform}
+#crawl .track>.copy{display:inline-flex;flex:none;padding-left:28px}
+#crawl .track>.copy>span{flex:none;margin-right:28px;font-size:15px}
 #crawl .t b{font-family:Outfit,sans-serif;font-weight:600}
 #crawl .w{font-weight:700;padding:2px 10px;border-radius:4px}
 #crawl .w.warning{background:#ff3b3b;color:#fff}
@@ -199,7 +200,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 </style>
 <div id="crawl" aria-label="Temperatures and weather alerts">
   <div class="lab">Weather</div>
-  <div class="win"><div class="track" id="track"><span>Loading conditions…</span></div></div>
+  <div class="win"><div class="track" id="track"><span class="copy"><span>Loading conditions…</span></span></div></div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -626,14 +627,19 @@ function drawCrawl(cond, sample) {
     items = [...wx.map(wxItem), ...(cond.temps || []).map(t => `<span class="t">${esc(t.town)} <b>${esc(t.f)}°</b></span>`)];
   }
   if (sample) items.unshift('<span>Sample, not live</span>');
-  if (!items.length) return;
+  if (!items.length) items = ['<span>No weather watches or warnings in effect</span>'];
   const crawl = document.getElementById('crawl');
   crawl.className = mode;
   crawl.querySelector('.lab').textContent = label;
   const tr = document.getElementById('track');
   const html = items.join('');
-  tr.innerHTML = html + html;
-  tr.style.setProperty('--dur', Math.max(25, tr.textContent.length / 2 * 0.09) + 's');
+  // Two identical copies side by side, scrolled exactly one copy's width, so the loop has no jump.
+  // The text is only replaced when it changes (a reset mid-scroll looked like a jump too).
+  if (tr.dataset.html === html) return;
+  tr.dataset.html = html;
+  tr.innerHTML = `<span class="copy">${html}</span><span class="copy">${html}</span>`;
+  const w = tr.firstElementChild.getBoundingClientRect().width || tr.textContent.length * 4;
+  tr.style.setProperty('--dur', Math.max(20, w / 70) + 's');          // a steady 70 pixels a second
 }
 // ---------- ice: blue roads where the weather on that road favors ice (only shown when there is some) ----------
 const iceLayer = L.layerGroup().addTo(map);

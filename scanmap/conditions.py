@@ -30,6 +30,12 @@ COUNTY_FIPS = {"024011": "Caroline", "024019": "Dorchester", "024029": "Kent", "
                "024047": "Worcester", "010001": "Kent (DE)", "010003": "New Castle", "010005": "Sussex",
                "051001": "Accomack", "051131": "Northampton"}
 NWS_AREAS = ("MD", "DE", "VA")
+# NWS airport weather stations for the crawl's temperatures, north to south: (town, county, station)
+CRAWL_STATIONS = [("Wilmington", "New Castle", "KILG"), ("Dover", "Kent (DE)", "KDOV"),
+                  ("Stevensville", "Queen Anne's", "KW29"), ("Easton", "Talbot", "KESN"),
+                  ("Cambridge", "Dorchester", "KCGE"), ("Georgetown", "Sussex", "KGED"),
+                  ("Salisbury", "Wicomico", "KSBY"), ("Ocean City", "Worcester", "KOXB"),
+                  ("Wallops Island", "Accomack", "KWAL"), ("Melfa", "Accomack", "KMFV")]
 
 CRAWL_TOWNS = {
     "Talbot": ["Easton", "St. Michaels"], "Queen Anne's": ["Centreville", "Stevensville"],
@@ -144,7 +150,7 @@ class Conditions:
     async def run(self):
         await asyncio.gather(self._loop(self.speeds, 60), self._loop(self.temps, 600),
                              self._loop(self.alerts, 60), self._loop(self.signs, 60),
-                             self._loop(self.ice, 120), self._loop(self.news_alerts, 300))
+                             self._loop(self.ice, 600), self._loop(self.news_alerts, 300))
 
     async def news_alerts(self) -> bool:
         return self.refresh_alerts()        # drops alerts that have gone 72 hours without a new report
@@ -230,15 +236,40 @@ class Conditions:
 
     # --------------------------------------------------------------- temps
     async def temps(self) -> bool:
-        pts = [(c, t, *TOWNS[c][t]) for c, towns in CRAWL_TOWNS.items() for t in towns]
-        params = {"latitude": ",".join(str(p[2]) for p in pts), "longitude": ",".join(str(p[3]) for p in pts),
-                  "current": "temperature_2m", "temperature_unit": "fahrenheit"}
-        async with httpx.AsyncClient(timeout=20) as c:
-            data = (await c.get("https://api.open-meteo.com/v1/forecast", params=params)).json()
-        data = data if isinstance(data, list) else [data]
-        self.state["temps"] = [{"town": p[1], "county": p[0], "f": round(d["current"]["temperature_2m"])}
-                               for p, d in zip(pts, data) if d.get("current")]
-        return True
+        """Current temperatures for the crawl, from the National Weather Service's airport weather
+        stations around the peninsula (official readings, no daily limit). Open-Meteo is only the
+        backup, because its free daily allowance is shared with the ice check."""
+        out = []
+        async with httpx.AsyncClient(timeout=15, headers=NWS_HEADERS) as c:
+            for town, county, st in CRAWL_STATIONS:
+                try:
+                    r = await c.get(f"https://api.weather.gov/stations/{st}/observations/latest")
+                    p = (r.json().get("properties") or {}) if r.status_code == 200 else {}
+                    v = (p.get("temperature") or {}).get("value")
+                    ts = p.get("timestamp") or ""
+                    from datetime import datetime, timezone
+                    fresh = ts and (datetime.now(timezone.utc) - datetime.fromisoformat(ts.replace("Z", "+00:00"))).total_seconds() < 3 * 3600
+                    if v is not None and fresh:
+                        out.append({"town": town, "county": county, "f": round(v * 9 / 5 + 32)})
+                except Exception as e:
+                    log.debug("station %s: %s", st, e)
+        if len(out) < 4:                                   # most stations quiet: try Open-Meteo
+            try:
+                pts = [(c_, t, *TOWNS[c_][t]) for c_, towns in CRAWL_TOWNS.items() for t in towns]
+                params = {"latitude": ",".join(str(p[2]) for p in pts), "longitude": ",".join(str(p[3]) for p in pts),
+                          "current": "temperature_2m", "temperature_unit": "fahrenheit"}
+                async with httpx.AsyncClient(timeout=20) as c:
+                    data = (await c.get("https://api.open-meteo.com/v1/forecast", params=params)).json()
+                data = data if isinstance(data, list) else [data]
+                om = [{"town": p[1], "county": p[0], "f": round(d["current"]["temperature_2m"])}
+                      for p, d in zip(pts, data) if isinstance(d, dict) and d.get("current")]
+                if len(om) > len(out):
+                    out = om
+            except Exception as e:
+                log.warning("temperatures backup failed: %s", e)
+        if out:
+            self.state["temps"] = out
+        return bool(out)
 
     # -------------------------------------------------------------- alerts
     async def _zone_shape(self, c: httpx.AsyncClient, url: str):
