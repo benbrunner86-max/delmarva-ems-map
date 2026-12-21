@@ -111,6 +111,24 @@ def same_event(a, b) -> bool:
 _PHASE_RANK = {"active": 3, "traffic": 2, "under_control": 1, "cleared": 0}
 
 
+def _restore(rec: dict) -> Incident:
+    """An open call saved in the history file, back as a live Incident."""
+    inc = Incident(county=rec.get("county", ""), town=rec.get("town", ""), nature=rec.get("nature", ""),
+                   category=rec.get("category", "other"), details=rec.get("details", ""),
+                   street=rec.get("street") or rec.get("match_street", ""), lat=rec["lat"], lon=rec["lon"],
+                   precision=rec.get("precision", "town"), first_called=rec.get("first_called", time.time()),
+                   id=rec["id"], last_heard=rec.get("last_heard") or time.time(), phase=rec.get("phase", "active"),
+                   business=rec.get("business", ""), cross_streets=rec.get("cross_streets", ""),
+                   landmark=rec.get("landmark", ""), source=rec.get("source", "radio"),
+                   chart_key=rec.get("chart_key", ""), reports=list(rec.get("reports") or []),
+                   forget=bool(rec.get("forget")), extra_keys=list(rec.get("extra_keys") or []),
+                   alarm=rec.get("alarm"), traffic_impact=bool(rec.get("traffic_impact")),
+                   traffic_note=rec.get("traffic_note", ""), clear_at=rec.get("clear_at"))
+    if inc.phase not in ("active", "under_control", "traffic"):
+        inc.phase = "active"
+    return inc
+
+
 class IncidentBoard:
     def __init__(self, map_cfg: dict, on_change):
         self.cfg = map_cfg
@@ -128,10 +146,17 @@ class IncidentBoard:
             self.history = {k: r for k, r in self.history.items()
                             if r.get("source") not in ("News", "Google News") and
                             not str(r.get("source", "")).lower().startswith("news")}
-            saved = self.history_file.stat().st_mtime
-            for rec in self.history.values():       # calls still open when the bot last stopped
+            # calls still open when the bot last stopped go back on the board as they were, and carry on
+            # (updated by new reports, cleared by their feed or when they go stale, as usual)
+            for rec in self.history.values():
                 if not rec.get("cleared_at"):
-                    rec["cleared_at"], rec["status"] = saved, "Ended"
+                    try:
+                        self.items[rec["id"]] = _restore(rec)
+                    except Exception as e:
+                        log.warning("Could not restore %s: %s", rec.get("id"), e)
+                        rec["cleared_at"], rec["status"] = time.time(), "Ended"
+            if self.items:
+                log.info("Restored %d open calls from the last run", len(self.items))
         except Exception:
             pass
 
@@ -140,6 +165,9 @@ class IncidentBoard:
         for inc in self.items.values():
             rec = self.history.get(inc.id, {})
             self.history[inc.id] = {**inc.public(), "cleared_at": None, "reports": inc.reports[-6:],
+                                    "street": inc.street, "chart_key": inc.chart_key, "extra_keys": inc.extra_keys,
+                                    "last_heard": inc.last_heard, "forget": inc.forget,
+                                    "traffic_impact": inc.traffic_impact,
                                     "status": "Under control" if inc.phase == "under_control" else
                                     "Traffic impact" if inc.phase == "traffic" else "Active",
                                     "first_seen": rec.get("first_seen", now)}

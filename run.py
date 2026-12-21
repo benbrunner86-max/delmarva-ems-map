@@ -47,6 +47,7 @@ async def main(demo: bool):
     server = LiveServer(map_cfg)
     board = IncidentBoard(map_cfg, server.publish)
     server.board = board
+    server.state = board.last_24h()          # the board as it was, for anyone who connects before the next call
     extractor = Extractor(cfg.get("ai", {}))
     geocoder = Geocoder()
     transcriber = None
