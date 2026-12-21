@@ -474,7 +474,7 @@ function drawAlerts(alerts) {
   alertLayer.clearLayers();
   const keyed = new Map();
   for (const a of alerts || []) {
-    keyed.set(a.event, a);
+    if (a.kind === 'warning' || minorWindow()) keyed.set(a.event, a);
     if (a.kind === 'warning') drawAlertShapes(a, alertLayer);     // watches/advisories: only when the tour shows them
   }
   // legend lists only the watches and warnings in effect right now, warnings first
@@ -605,7 +605,7 @@ function drawCrawl(cond, sample) {
   const pub = cond.public_alerts || [];
   const shortWhere = w => { const parts = String(w || 'Bay waters').split(';').map(x => x.trim()).filter(Boolean);
     return parts[0] + (parts.length > 1 ? ` and ${parts.length - 1} more area${parts.length > 2 ? 's' : ''}` : ''); };
-  const wx = (cond.alerts || []).slice().sort((x, y) => ({warning:0, watch:1, advisory:2}[x.kind] - {warning:0, watch:1, advisory:2}[y.kind]));
+  const wx = (cond.alerts || []).filter(a => a.kind === 'warning' || minorWindow()).sort((x, y) => ({warning:0, watch:1, advisory:2}[x.kind] - {warning:0, watch:1, advisory:2}[y.kind]));
   const wxItem = a => { const c = wxColor(a);
     if (a.kind === 'advisory') return `<span><b class="w" style="background:transparent;color:${c};border:1.5px dotted ${c}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`;
     return `<span><b class="w" style="background:${c};color:${inkOn(c)}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`; };
@@ -671,6 +671,7 @@ function drawAllRoadTraffic(on) {
     L.polyline(pts, {pane:'trafficPane', color:'#3ddc84', weight:major ? 5 : 3.5, opacity:.8, interactive:false}).addTo(trafficLayer);
 }
 function applyConditions(cond, sample) {
+  lastCond = cond;
   drawTraffic(cond.speeds); if (cond.all_roads) { const keep = trafficLayer.getLayers(); trafficLayer.clearLayers(); drawAllRoadTraffic(true); keep.forEach(l => l.addTo(trafficLayer)); }
   drawIce(cond.ice); drawAlerts(cond.alerts); drawCrawl(cond, sample);
   const had = wxList.length;
@@ -798,18 +799,27 @@ function dwell(i, n) {
 
 // ---- weather areas in the tour ----
 // Warnings come first: one is shown after every call (and right away when a new one is issued),
-// and they stay drawn on the map. Watches and advisories only pop up now and then, for 10 seconds
-// each, and are drawn only while they're on screen.
+// and they stay drawn on the map and in the crawl. Watches and advisories (small craft, wind, fog...)
+// come out once every 15 minutes: each pops up on the map for 10 seconds, and the crawl lists them
+// for a couple of minutes. The rest of the time they're off the map, the crawl and the legend.
 let wxList = [], warnList = [], minorList = [], warnIdx = -1, minorIdx = -1, showingArea = false,
-    sinceArea = 0, sinceMinor = 0, areaPopup = null, areaSecs = 25, seenWarn = new Set();
-const WARN_SECS = 25, MINOR_SECS = 10, MINOR_EVERY = 4, QUIET_SECS = 50;
+    sinceArea = 0, areaPopup = null, areaSecs = 25, seenWarn = new Set(),
+    minorRun = [], minorLast = Date.now() - 14 * 60e3, minorUntil = 0, lastCond = null;
+const WARN_SECS = 25, MINOR_SECS = 10, MINOR_EVERY_MS = 15 * 60e3;
+const minorWindow = () => Date.now() < minorUntil;
+function startMinorRun() {                // the 15-minute moment for watches and advisories
+  minorRun = minorList.slice(); minorLast = Date.now();
+  minorUntil = Date.now() + Math.max(120e3, minorRun.length * MINOR_SECS * 1000 + 60e3);
+  if (lastCond) { drawAlerts(lastCond.alerts); drawCrawl(lastCond); }
+  setTimeout(() => { if (lastCond && !minorWindow()) { drawAlerts(lastCond.alerts); drawCrawl(lastCond); } }, minorUntil - Date.now() + 500);
+}
 const flashLayer = L.layerGroup().addTo(map);
 function showArea(which) {
   const list = which === 'minor' ? minorList : warnList;
   if (!list.length) return false;
   radarStop();
   let a;
-  if (which === 'minor') { minorIdx = (minorIdx + 1) % list.length; a = list[minorIdx]; }
+  if (which === 'minor') { a = minorRun.shift(); if (!a) return false; }
   else if (typeof which === 'object') a = which;
   else { warnIdx = (warnIdx + 1) % list.length; a = list[warnIdx]; }
   const layer = L.featureGroup([...(a.shapes || []).map(g => L.geoJSON(g)), ...(a.rings || []).map(r => L.polygon(r))]);
@@ -817,7 +827,7 @@ function showArea(which) {
   if (!b.isValid()) return false;
   const minor = a.kind !== 'warning';
   showingArea = minor ? 'minor' : 'warn'; areaSecs = minor ? MINOR_SECS : WARN_SECS;
-  if (minor) { sinceMinor = 0; flashLayer.clearLayers(); drawAlertShapes(a, flashLayer); } else sinceArea = 0;
+  if (minor) { flashLayer.clearLayers(); drawAlertShapes(a, flashLayer); } else sinceArea = 0;
   if (ring) { map.removeLayer(ring); ring = null; }
   map.closePopup();
   map.flyToBounds(b, {duration:1.4, padding:[40, 40], paddingTopLeft:[40, 150], maxZoom:11});
@@ -837,12 +847,14 @@ function step() {
   const was = showingArea;
   if (was === 'minor') flashLayer.clearLayers();
   showingArea = false;
-  if (!was) sinceMinor++;
+  // watches and advisories: every 15 minutes, each one for 10 seconds, one after another
+  if (was === 'minor' && minorRun.length && showArea('minor')) return;
+  if (was !== 'minor' && minorList.length && Date.now() - minorLast >= MINOR_EVERY_MS) {
+    startMinorRun(); if (showArea('minor')) return;
+  }
   // a warning after every call (or back to back when there are no calls)
   if (!was && warnList.length && (!incidents.length || sinceArea >= 1) && showArea('warn')) return;
   if (was === 'warn' && !incidents.length && warnList.length > 1 && warnIdx < warnList.length - 1 && showArea('warn')) return;
-  // now and then: one watch or advisory for 10 seconds
-  if (!was && minorList.length && sinceMinor >= (incidents.length ? MINOR_EVERY : 1) && showArea('minor')) return;
   if (!incidents.length) { if (warnList.length && was !== 'warn' && showArea('warn')) return; overview(); return; }
   sinceArea++;
   const idx = incidents.findIndex(i => i.id === focusId);
@@ -856,7 +868,8 @@ function schedule() {
   let secs = showingArea ? areaSecs : cur ? dwell(cur, incidents.length) : interval(incidents.length);
   const info = document.getElementById('rotateInfo');
   if (!incidents.length && !wxList.length) { info.textContent = 'Overview'; nextSwitchAt = 0; curSecs = 0; return; }
-  if (!incidents.length && !showingArea && !warnList.length) secs = QUIET_SECS;    // overview between watches/advisories
+  if (!incidents.length && !showingArea && !warnList.length)                       // overview until the next 15-minute moment
+    secs = Math.max(5, Math.ceil((minorLast + MINOR_EVERY_MS - Date.now()) / 1000));
   if (!secs && !wxList.length) { info.textContent = 'Holding on 1 call'; nextSwitchAt = 0; curSecs = 0; return; }
   if (!secs) secs = incidents.length ? cfg.rotate_2_to_5 : 2;   // one call (or none) plus warning areas
   curSecs = secs;
