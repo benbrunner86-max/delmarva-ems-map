@@ -48,6 +48,7 @@ class Incident:
     source: str = "radio"            # radio / CHART / Facebook / Nextdoor
     chart_key: str = ""              # linked CHART traffic event, if any
     reports: list = field(default_factory=list)   # "Also reported" entries
+    forget: bool = False             # unconfirmed slowdown: dropped from the 24-hour list when it clears
     alarm: int | None = None         # fires only: 1st, 2nd, 3rd alarm...
     traffic_impact: bool = False
     traffic_note: str = ""
@@ -179,7 +180,14 @@ class IncidentBoard:
         inc = self.by_chart(key)
         if not inc:
             return
-        if inc.source in ("CHART", "TomTom", "Speeds") or inc.phase == "traffic":
+        if inc.source == "Speeds" and not any(r.get("source") != "Speeds" for r in inc.reports):
+            # a slowdown nothing else confirmed: off the map and out of the 24-hour list 2 minutes after
+            # speeds recover, as if it never happened
+            inc.phase = "under_control"
+            inc.traffic_note = "Traffic moving again"
+            inc.forget = True
+            inc.clear_at = time.time() + self.cfg.get("clear_unconfirmed_slowdown", 120)
+        elif inc.source in ("CHART", "TomTom", "Speeds") or inc.phase == "traffic":
             inc.phase = "under_control"
             inc.traffic_note = "Road reopened"
             inc.clear_at = min(inc.clear_at or 1e18, time.time() + self.cfg.get("clear_after_under_control", 30))
@@ -236,7 +244,11 @@ class IncidentBoard:
                 limit = 12 * 3600 if inc.source in ("CHART", "TomTom", "Speeds") else stale
                 if (inc.clear_at and now >= inc.clear_at) or (inc.phase == "active" and now - inc.last_heard > limit):
                     del self.items[inc.id]
-                    self._cleared(inc.id)
+                    if getattr(inc, "forget", False):
+                        self.history.pop(inc.id, None)          # unconfirmed slowdown: not kept in the list
+                        self._save()
+                    else:
+                        self._cleared(inc.id)
                     changed = True
             tick = getattr(self, "_tick", 0) + 1
             self._tick = tick
