@@ -42,6 +42,27 @@ def site_of(url):
     return m.group(1).lower() if m else None
 
 
+DE_COUNTIES = {"New Castle", "Kent (DE)", "Sussex"}
+VA_COUNTIES = {"Accomack", "Northampton"}
+
+
+def home_town(dom: str, title: str, state: str):
+    """(town, county) named in the fire company's web address or page title, if any."""
+    from scanmap.places import TOWNS
+    hay = re.sub(r"[^a-z]", "", (dom.split(".")[0] + " " + title).lower())
+    best = None
+    for c, towns in TOWNS.items():
+        if state == "DE" and c not in DE_COUNTIES or state == "VA" and c not in VA_COUNTIES or \
+                state == "MD" and (c in DE_COUNTIES or c in VA_COUNTIES):
+            continue
+        for name in towns:
+            k = re.sub(r"[^a-z]", "", name.lower().replace("saint ", "st"))
+            # "Queen Anne's" (the county) is not the town of Queen Anne
+            if len(k) >= 5 and re.search(k + "(?!s)", hay) and (best is None or len(k) > best[2]):
+                best = (name, c, len(k))
+    return (best[0], best[1]) if best else None
+
+
 def main():
     c = httpx.Client(timeout=20, follow_redirects=True, headers={"User-Agent": UA})
 
@@ -86,8 +107,14 @@ def main():
                 counties = collections.Counter(run_log_town(r, county, state)[1] for r in recs)
                 counties.pop("", None)
                 county = counties.most_common(1)[0][0] if counties else ""
-            towns = collections.Counter(t for t, c in (run_log_town(r, county, state) for r in recs) if t and c == county)
-            town = towns.most_common(1)[0][0] if towns else ""
+            title = re.search(r"<title>(.*?)</title>", page, re.S | re.I)
+            named = home_town(dom, title.group(1) if title else "", state)
+            if named:                               # "frankfordfire.com" -> Frankford: the company's own town
+                town, county = named
+            else:
+                towns = collections.Counter(t for t, c in (run_log_town(r, county, state) for r in recs)
+                                            if t and c == county)
+                town = towns.most_common(1)[0][0] if towns else ""
             newest = max(times) if times else 0
             title = re.search(r"<title>(.*?)</title>", page, re.S | re.I)
             name = re.split(r"\s+[-|–]\s+", " ".join(title.group(1).split()))[0] if title else dom
