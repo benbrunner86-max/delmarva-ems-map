@@ -445,7 +445,7 @@ class CallsPageFeed(_Poller):
     street, city, county and crossroad. Keeps Fire/EMS/crash calls in the covered counties."""
     every = 120
 
-    def __init__(self, name: str, url: str, max_age_minutes: int = 90):
+    def __init__(self, name: str, url: str, max_age_minutes: int = 180):
         super().__init__()
         self.name, self.url, self.max_age = name, url, max_age_minutes * 60
         self.last_text: dict[str, str] = {}
@@ -479,6 +479,8 @@ class CallsPageFeed(_Poller):
             fields = {k.strip().lower(): _strip(v) for k, v in
                       re.findall(r"<strong>\s*([A-Za-z ]+?)\s*</strong>\s*:\s*(.*?)(?:<br|</p)", body, re.S)}
             county = fields.get("county", "").replace(" County", "").strip()
+            if county == "Kent" and "delaware" in fields.get("state", "").lower():
+                county = "Kent (DE)"                         # Kent County, Delaware, not Kent County, MD
             if county not in COUNTIES:
                 continue
             text = _strip(re.sub(r"<strong>\s*[A-Za-z ]+\s*</strong>\s*:[^<]*(?:<br\s*/?>)?", " ", body))
@@ -619,7 +621,7 @@ def build_feeds(cfg: dict) -> list:
     if calls is None:                         # older config files: use the default calls page
         calls = [{"name": "Eastern Shore Undercover", "url": "https://www.easternshoreundercover.com/news-feed.htm"}]
     for cp in calls:
-        out.append(CallsPageFeed(cp["name"], cp["url"], cp.get("max_age_minutes", 90)))
+        out.append(CallsPageFeed(cp["name"], cp["url"], cp.get("max_age_minutes", 180)))
     run_logs = feeds_cfg.get("run_logs")
     for rl in (DEFAULT_RUN_LOGS if run_logs is None else run_logs):
         out.append(RunLogFeed(rl["name"], rl["url"], rl.get("county", "Talbot"), rl.get("max_age_minutes", 120)))
