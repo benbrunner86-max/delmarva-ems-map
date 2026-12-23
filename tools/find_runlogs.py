@@ -108,6 +108,13 @@ def main():
             times = [t for t in (run_log_time(r) for r in recs) if t]
             states = collections.Counter(x for x in (run_log_state(r) for r in recs) if x)
             state = states.most_common(1)[0][0] if states else ""
+            if not state:                       # calls name no state: go by the company's own address on the page
+                flat = re.sub(r"<[^>]+>", " ", page)
+                votes = {"DE": len(re.findall(r"\bDE\s+19\d{3}\b|\bDelaware\b", flat)),
+                         "MD": len(re.findall(r"\bMD\s+21\d{3}\b|\bMaryland\b", flat)),
+                         "VA": len(re.findall(r"\bVA\s+23\d{3}\b|\bVirginia\b", flat))}
+                best = max(votes, key=votes.get)
+                state = best if votes[best] else ""
             county = ""
             for _ in range(2):                  # second pass: ties go to the county most calls are in
                 counties = collections.Counter(run_log_town(r, county, state)[1] for r in recs)
@@ -115,9 +122,12 @@ def main():
                 county = counties.most_common(1)[0][0] if counties else ""
             title = re.search(r"<title>(.*?)</title>", page, re.S | re.I)
             named = home_town(dom, title.group(1) if title else "", state)
-            if named:                               # "frankfordfire.com" -> Frankford: the company's own town
+            # "frankfordfire.com" -> Frankford: the company's own town. A town name with twins in other
+            # states (Georgetown MD/DE, Milton) only wins when its county agrees with the calls' county
+            # or the calls don't say which state they are in and point nowhere.
+            if named and (not county or named[1] == county or state):
                 town, county = named
-            else:
+            if not (named and (not county or named[1] == county or state)):
                 towns = collections.Counter(t for t, c in (run_log_town(r, county, state) for r in recs)
                                             if t and c == county)
                 town = towns.most_common(1)[0][0] if towns else ""
