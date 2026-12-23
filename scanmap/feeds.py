@@ -629,7 +629,9 @@ def parse_run_log(page: str) -> list[dict]:
             val = rest[: stop.start() if stop else 160].strip(" ,|-")[:160]
             f.setdefault(lab.group(1).lower(), val)
         if not f.get("nature"):
-            continue
+            f = _unlabelled(seg)                           # templates that list nature and address with no labels
+            if not f.get("nature"):
+                continue
         # the call's detail page: after its date on most templates, just before it on some
         dets = [x.group(1) for x in re.finditer(r"\[\[([^\]]+)\]\]", seg)][:1] + \
                [x.group(1) for x in re.finditer(r"\[\[([^\]]+)\]\]", text[max(0, m.start() - 200): m.start()])][-1:]
@@ -642,6 +644,59 @@ def parse_run_log(page: str) -> list[dict]:
             continue
         seen.add(k)
         out.append(rec)
+    if not out:                                            # the newer short template: "Tue, Dec 22 @ 14:39"
+        out = _parse_short_run_log(text)
+    return out
+
+
+_RL_SHORT = re.compile(r"\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+([A-Z][a-z]{2})\s+(\d{1,2})\s*@\s*(\d{1,2}):(\d{2})")
+_RL_NOISE = re.compile(r"^(?:Show Map|Map it|Details|Go Back|Home|\||Live Run Log|Displaying\b.*)$", re.I)
+
+
+def _unlabelled(seg: str) -> dict:
+    """Nature and address from a call listed as plain lines: nature, then 'location - address' or address."""
+    lines = [ln.strip(" |") for ln in seg.split("\n")]
+    lines = [ln for ln in lines if ln and not _RL_NOISE.match(ln) and not ln.startswith("[[")][:3]
+    if not lines or len(lines[0]) > 80 or re.search(r"\d{3,}", lines[0]):
+        return {}
+    f = {"nature": lines[0]}
+    if len(lines) > 1 and not _RL_SHORT.search(lines[1]) and not _RL_DATE.search(lines[1]):
+        a = lines[1]
+        if re.search(r"withheld", a, re.I):
+            return f
+        if " - " in a and re.search(r"\d", a.split(" - ", 1)[1]):
+            f["location"], a = a.split(" - ", 1)
+        f["address"] = a[:160]
+    return f
+
+
+def _parse_short_run_log(text: str) -> list[dict]:
+    """Run logs on the newer template: a short date with no year ('Tue, Dec 22 @ 14:39'), the nature on
+    the next line and the address (or 'Withheld Due to Medical') on the line after."""
+    from zoneinfo import ZoneInfo
+    now = datetime.now(ZoneInfo("America/New_York"))
+    dates = list(_RL_SHORT.finditer(text))
+    out, seen = [], set()
+    for i, m in enumerate(dates):
+        seg = text[m.end(): dates[i + 1].start() if i + 1 < len(dates) else m.end() + 300]
+        f = _unlabelled(seg)
+        if not f.get("nature"):
+            continue
+        year = now.year
+        try:
+            mon = datetime.strptime(m.group(1), "%b").month
+            if datetime(year, mon, int(m.group(2)), tzinfo=now.tzinfo) > now.replace(hour=23, minute=59):
+                year -= 1                                   # a December call read in January
+        except ValueError:
+            continue
+        rec = {"month": m.group(1), "day": int(m.group(2)), "year": year, "hour": int(m.group(3)),
+               "minute": int(m.group(4)), "nature": f["nature"], "location": f.get("location", ""),
+               "address": f.get("address", ""), "city": "", "cross": "", "details": [],
+               "when": f"{m.group(1)}, {m.group(2)} {year} @ {m.group(3)}:{m.group(4)}"}
+        k = (m.group(0), rec["nature"].lower(), rec["address"].lower())
+        if k not in seen:
+            seen.add(k)
+            out.append(rec)
     return out
 
 

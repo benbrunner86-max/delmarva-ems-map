@@ -31,6 +31,12 @@ SEEDS = [
     "https://www.wmvfc.com", "https://www.rehobothbeachfire.com", "https://www.ht20fc.com",
     "https://www.minquas23.com", "https://www.memorialfire89.com", "https://www.christianafc.org",
     "https://www.delmar74fire.com",
+    # Dec 2026: more Maryland Eastern Shore companies (Queen Anne's, Kent, Caroline, Wicomico, Worcester, Cecil)
+    "https://www.qahvfc.com", "https://www.kentrescuesquad.com", "https://www.kivfd.org",
+    "https://www.greensborovfc.com", "https://www.dentonvfc.com", "https://www.salisburyfd.com",
+    "https://www.hebronvfd.com", "https://www.ocvfc.com", "https://www.showellvfd.com",
+    "https://www.girdletree.org", "https://www.pocomokefire.com", "https://ceciltonvfd1.chiefpoint.com",
+    "https://www.cfc5.net", "https://www.hartlyfire51.com",
 ]
 LINK_PAGES = ("/links", "/links.cfm", "/Links")
 SKIP = re.compile(r"facebook|twitter|instagram|youtube|google|broadcastify|weather|\.gov\b|\.mil\b|"
@@ -87,7 +93,7 @@ def main():
         robots = get(base + "/robots.txt")
         rp.parse((robots or "").splitlines())
         page, url, ok = None, None, False
-        for path in ("/incidents", "/Incidents"):
+        for path in ("/incidents", "/Incidents", "/incidents/", "/live-run-log/"):
             if robots is not None and not rp.can_fetch(UA, base + path):
                 print(f"  {dom}: robots.txt says no")
                 break
@@ -140,7 +146,7 @@ def main():
     print(f"{len(kept)} fire-company run logs kept -> {out}")
 
 
-_RL_HINT = re.compile(r"Nature\s*:", re.I)
+_RL_HINT = re.compile(r"Nature\s*:|Live Run Log", re.I)
 
 if __name__ == "__main__":
     main()
