@@ -1,6 +1,9 @@
 """Small web server: serves the map page and pushes live updates to it."""
 from __future__ import annotations
 
+QUEUE_MAX = 20        # updates waiting for one viewer before it is dropped
+WRITE_TIMEOUT = 30    # seconds a viewer may take to accept one update
+
 import asyncio
 import json
 import logging
@@ -47,19 +50,28 @@ class LiveServer:
         pub = None
         for q, public in list(self.clients.items()):
             if public:
-                rows = public_incidents(snapshot)
-                pub = pub or json.dumps({"incidents": rows,
-                                         "focus": focus if any(r["id"] == focus for r in rows) else None})
-                q.put_nowait(pub)
+                if pub is None:
+                    rows = public_incidents(snapshot)
+                    pub = json.dumps({"incidents": rows,
+                                      "focus": focus if any(r["id"] == focus for r in rows) else None})
+                self._offer(q, pub)
             else:
-                q.put_nowait(msg)
+                self._offer(q, msg)
+
+    def _offer(self, q: asyncio.Queue, msg: str):
+        """Queue an update for one viewer. A viewer that has stopped reading (asleep, hung, half-closed
+        connection) is dropped once its queue is full; its browser reconnects and gets the whole board again."""
+        if q.full():
+            self.clients.pop(q, None)
+            return
+        q.put_nowait(msg)
 
     async def publish_conditions(self, cond: dict):
         self.conditions = cond
         msg = json.dumps({"conditions": cond})
         pub = json.dumps({"conditions": public_conditions(cond)})
         for q, public in list(self.clients.items()):
-            q.put_nowait(pub if public else msg)
+            self._offer(q, pub if public else msg)
 
     async def remove(self, request):
         """POST /api/remove {"id": ...} from the password-protected map only (not the public view)."""
@@ -100,7 +112,7 @@ class LiveServer:
         resp = web.StreamResponse(headers={"Content-Type": "text/event-stream",
                                            "Cache-Control": "no-cache", "Connection": "keep-alive"})
         await resp.prepare(request)
-        q: asyncio.Queue = asyncio.Queue()
+        q: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_MAX)
         public = bool(request.get("public"))
         self.clients[q] = public
         try:
@@ -109,13 +121,14 @@ class LiveServer:
             if self.conditions:
                 cond = public_conditions(self.conditions) if public else self.conditions
                 await resp.write(f"data: {json.dumps({'conditions': cond})}\n\n".encode())
-            while True:
+            while q in self.clients:                      # dropped by _offer when it fell too far behind
                 try:
                     msg = await asyncio.wait_for(q.get(), timeout=20)
-                    await resp.write(f"data: {msg}\n\n".encode())
+                    data = f"data: {msg}\n\n".encode()
                 except asyncio.TimeoutError:
-                    await resp.write(b": keepalive\n\n")
-        except (ConnectionResetError, asyncio.CancelledError):
+                    data = b": keepalive\n\n"
+                await asyncio.wait_for(resp.write(data), timeout=WRITE_TIMEOUT)   # a stalled viewer is let go
+        except (ConnectionResetError, asyncio.CancelledError, asyncio.TimeoutError, RuntimeError):
             pass
         finally:
             self.clients.pop(q, None)

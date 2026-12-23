@@ -172,6 +172,10 @@ EnvironmentFile=$ENV_FILE
 ExecStart=$APP_DIR/venv/bin/python $APP_DIR/run.py
 Restart=always
 RestartSec=10
+# if the bot ever grows too big, only the bot restarts (the server and map stay up); calls carry over
+MemoryHigh=450M
+MemoryMax=600M
+MemorySwapMax=400M
 
 [Install]
 WantedBy=multi-user.target

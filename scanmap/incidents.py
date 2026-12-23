@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from .places import in_coverage as _covered
+
 EASTERN = ZoneInfo("America/New_York")
 _ids = itertools.count(1)
 _run = format(int(time.time()) % 1000000, "x")      # keeps ids unique across restarts
@@ -146,6 +148,9 @@ class IncidentBoard:
             self.history = {k: r for k, r in self.history.items()
                             if r.get("source") not in ("News", "Google News") and
                             not str(r.get("source", "")).lower().startswith("news")}
+            # calls outside the covered area (most of New Castle County) are dropped
+            self.history = {k: r for k, r in self.history.items()
+                            if _covered(r.get("county", ""), r.get("town", ""), r.get("lat"), r.get("lon"))}
             # calls still open when the bot last stopped go back on the board as they were, and carry on
             # (updated by new reports, cleared by their feed or when they go stale, as usual)
             for rec in self.history.values():
@@ -310,6 +315,9 @@ class IncidentBoard:
     async def add(self, inc: Incident, transcript: str):
         if inc.chart_key and inc.chart_key in self.removed_keys:
             return                                       # removed by hand earlier
+        if not _covered(inc.county, inc.town, inc.lat, inc.lon):
+            log.info("  (left off: %s, %s is outside the covered area)", inc.town, inc.county)
+            return
         dup = next((i for i in self.items.values() if i.id != inc.id and same_event(i, inc)), None)
         if dup:                                          # same incident from another report: fold it in
             if inc.chart_key and inc.chart_key != dup.chart_key and inc.chart_key not in dup.extra_keys:

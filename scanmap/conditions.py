@@ -31,7 +31,7 @@ COUNTY_FIPS = {"024011": "Caroline", "024019": "Dorchester", "024029": "Kent", "
                "051001": "Accomack", "051131": "Northampton"}
 NWS_AREAS = ("MD", "DE", "VA")
 # NWS airport weather stations for the crawl's temperatures, north to south: (town, county, station)
-CRAWL_STATIONS = [("Wilmington", "New Castle", "KILG"), ("Dover", "Kent (DE)", "KDOV"),
+CRAWL_STATIONS = [("Dover", "Kent (DE)", "KDOV"),
                   ("Stevensville", "Queen Anne's", "KW29"), ("Easton", "Talbot", "KESN"),
                   ("Cambridge", "Dorchester", "KCGE"), ("Georgetown", "Sussex", "KGED"),
                   ("Salisbury", "Wicomico", "KSBY"), ("Ocean City", "Worcester", "KOXB"),
@@ -42,7 +42,7 @@ CRAWL_TOWNS = {
     "Caroline": ["Denton", "Federalsburg"], "Kent": ["Chestertown", "Rock Hall"],
     "Dorchester": ["Cambridge", "Hurlock"], "Wicomico": ["Salisbury", "Delmar"],
     "Somerset": ["Princess Anne", "Crisfield"], "Cecil": ["Elkton", "North East"],
-    "Worcester": ["Ocean City", "Snow Hill", "Pocomoke City"], "New Castle": ["Wilmington", "Newark", "Middletown"],
+    "Worcester": ["Ocean City", "Snow Hill", "Pocomoke City"], "New Castle": ["Newark", "Smyrna"],
     "Kent (DE)": ["Dover", "Milford"], "Sussex": ["Georgetown", "Rehoboth Beach", "Seaford"],
     "Accomack": ["Accomac", "Chincoteague"], "Northampton": ["Eastville", "Cape Charles"],
 }
