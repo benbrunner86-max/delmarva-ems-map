@@ -811,6 +811,64 @@ def _known_town(text: str, county: str) -> str:
 DEFAULT_RUN_LOGS = [{"name": "St. Michaels FD", "url": "https://www.stmichaelsfd.org/incidents", "county": "Talbot"}]
 
 
+# --------------------------------------------------------- Bluesky (public posts)
+class BlueskyFeed(_Poller):
+    """New public posts from Bluesky accounts that post fire/rescue alerts (Bluesky's open public API,
+    no key needed). Only posts that name a covered county or town are kept; the rest (Baltimore and
+    the Western Shore, for Maryland Fire Alerts) are skipped."""
+    every = 300
+    API = "https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed"
+
+    def __init__(self, accounts: list[dict]):
+        super().__init__()
+        self.accounts = accounts
+        from .places import TOWNS
+        self.towns = sorted(((t, c) for c, ts in TOWNS.items() for t in ts if len(t) >= 5),
+                            key=lambda tc: -len(tc[0]))
+
+    def _place(self, text: str) -> str:
+        """The covered county a post is about, or '' if none."""
+        t = text.replace("’", "'")
+        for c in COUNTIES:
+            name = c.replace(" (DE)", "")
+            if re.search(rf"\b{re.escape(name)}\s+(County|Co\.)", t, re.I):
+                if name == "Kent":                       # Kent County, Maryland or Delaware
+                    return "Kent (DE)" if re.search(r"\b(Delaware|DE|Dover)\b", t) else "Kent"
+                return c
+        if re.search(r"\b(Baltimore|Anne Arundel|Howard|Harford|Frederick|Carroll|Montgomery|Prince George)", t):
+            return ""                                     # a Western Shore post naming a street like "Cambridge St"
+        for town, c in self.towns:
+            for m in re.finditer(rf"\b{re.escape(town)}\b", t):
+                if not _ROAD_WORD.match(t[m.end():].lstrip().lower()):   # "Cambridge St" isn't Cambridge
+                    return c
+        return ""
+
+    async def fetch(self) -> list[Report]:
+        out = []
+        async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "DelmarvaIncidentsNow/1.0"}) as c:
+            for a in self.accounts:
+                r = await c.get(self.API, params={"actor": a["handle"], "limit": 25, "filter": "posts_no_replies"})
+                if r.status_code != 200:
+                    log.warning("Bluesky %s: HTTP %s", a["handle"], r.status_code)
+                    continue
+                for item in r.json().get("feed", []):
+                    if item.get("reason"):                # reposts of other accounts
+                        continue
+                    post = item.get("post") or {}
+                    rec = post.get("record") or {}
+                    text = rec.get("text", "")
+                    county = self._place(text)
+                    if not county:
+                        continue
+                    uri = post.get("uri", "")
+                    rkey = uri.rsplit("/", 1)[-1]
+                    out.append(Report("Bluesky", a.get("name") or a["handle"], text,
+                                      url=f"https://bsky.app/profile/{a['handle']}/post/{rkey}", county=county,
+                                      posted_at=_ts(rec.get("createdAt")), key=f"bsky:{uri}"))
+                await asyncio.sleep(1)
+        return out
+
+
 def build_feeds(cfg: dict) -> list:
     feeds_cfg = cfg.get("feeds", {}) or {}
     counties = COUNTIES
@@ -869,6 +927,10 @@ def build_feeds(cfg: dict) -> list:
     if here_key and (feeds_cfg.get("here_crashes") or {}).get("enabled", True):
         hc = feeds_cfg.get("here_crashes") or {}
         out.append(HereCrashFeed(here_key, hc.get("every_minutes", 20), hc.get("daily_cap", HereCrashFeed.DAILY_CAP)))
+    bs = feeds_cfg.get("bluesky") or {}
+    if bs.get("enabled", True):
+        out.append(BlueskyFeed(bs.get("accounts") or [{"handle": "baltimorefirebot.bsky.social",
+                                                         "name": "Maryland Fire Alerts"}]))
     nd = feeds_cfg.get("nextdoor", {})
     if nd.get("enabled") and nd.get("access_token"):
         out.append(NextdoorFeed(nd["access_token"], nd.get("base_url", ""), nd.get("areas", []),
