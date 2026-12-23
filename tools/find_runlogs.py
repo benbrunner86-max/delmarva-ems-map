@@ -112,7 +112,8 @@ def main():
                 flat = re.sub(r"<[^>]+>", " ", page)
                 votes = {"DE": len(re.findall(r"\bDE\s+19\d{3}\b|\bDelaware\b", flat)),
                          "MD": len(re.findall(r"\bMD\s+21\d{3}\b|\bMaryland\b", flat)),
-                         "VA": len(re.findall(r"\bVA\s+23\d{3}\b|\bVirginia\b", flat))}
+                         "VA": len(re.findall(r"\bVA\s+23\d{3}\b|\bVirginia\b", flat)),
+                         "PA": len(re.findall(r"\bPA\s+1[5-9]\d{3}\b|\bPennsylvania\b", flat))}
                 best = max(votes, key=votes.get)
                 state = best if votes[best] else ""
             county = ""
@@ -137,7 +138,7 @@ def main():
             if name.lower().startswith("live run log") and title:
                 parts = re.split(r"\s+[-|–]\s+", " ".join(title.group(1).split()))
                 name = parts[1] if len(parts) > 1 else dom
-            ok = len(recs) >= 3 and county in COUNTIES and now - newest < 30 * 86400
+            ok = len(recs) >= 3 and county in COUNTIES and now - newest < 30 * 86400 and state != "PA"
             print(f"  {dom}: {len(recs)} calls, {state or '?'}, {town or '?'}, county {county or '?'}, newest "
                   f"{time.strftime('%m/%d', time.localtime(newest)) if newest else '-'}{'  KEPT' if ok else ''}")
             if ok:
