@@ -177,7 +177,7 @@ def vocabulary(county: str | None = None) -> str:
 
 
 # New Castle County is covered only around Newark and Smyrna (the rest of the county is left off the map)
-NEW_CASTLE_KEEP = {"newark": (39.684, -75.750, 5.0), "smyrna": (39.300, -75.605, 4.0)}   # lat, lon, miles
+NEW_CASTLE_KEEP = {"newark": (39.684, -75.750, 3.5), "smyrna": (39.300, -75.605, 3.0)}   # lat, lon, miles
 
 
 def in_coverage(county: str, town: str = "", lat: float | None = None, lon: float | None = None) -> bool:
@@ -193,6 +193,11 @@ def in_coverage(county: str, town: str = "", lat: float | None = None, lon: floa
             if d <= mi:
                 near_kept = True
     if (county or "").strip() == "New Castle":
+        # a call named for another New Castle County town (Wilmington, Bear, Glasgow, New Castle...) is left off
+        # even when its pin is close; neighborhoods with no town of their own go by distance
+        other = {n.lower() for n in TOWNS.get("New Castle", {})} - set(NEW_CASTLE_KEEP)
+        if t in other:
+            return False
         return near_kept
     # a pin with no county that lands in northern New Castle (above Smyrna's area) is left off too
     if lat is not None and lon is not None and not county and 39.38 < lat < 39.85 and -75.80 < lon < -75.40:
