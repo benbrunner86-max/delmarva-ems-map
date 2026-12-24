@@ -22,8 +22,9 @@ args = [chrome, "--kiosk", URL, f"--window-size={W},{H}", "--window-position=0,0
         "--disable-session-crashed-bubble", "--disable-features=Translate,MediaRouter", "--hide-scrollbars",
         "--password-store=basic", "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
         "--disable-backgrounding-occluded-windows"]
-if os.geteuid() == 0:
-    args.append("--no-sandbox")
+# Ubuntu 24.04 blocks the user namespaces Chromium's sandbox needs (AppArmor), so Chromium would exit at once.
+# The browser only ever opens our own map page, in its own service account.
+args += ["--no-sandbox", "--disable-dev-shm-usage"]
 
 while True:
     proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
