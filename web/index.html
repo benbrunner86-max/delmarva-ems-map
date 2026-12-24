@@ -904,6 +904,7 @@ function dwell(i, n) {
 // after every 2 calls the map zooms to the next one for 10 seconds. A newly issued warning still
 // shows right away. Warnings stay drawn on the map and in the crawl; a watch or advisory is drawn
 // only while it's being shown, and the crawl lists it for a couple of minutes after.
+var condLoads = 0;   // no tornado tone for warnings already out when the page opens
 let wxList = [], warnList = [], minorList = [], warnIdx = -1, minorIdx = -1, showingArea = false,
     sinceArea = 0, areaPopup = null, areaSecs = 25, seenWarn = new Set(),
     minorRun = [], minorLast = Date.now() - 14 * 60e3, minorUntil = 0, lastCond = null;
@@ -1081,7 +1082,7 @@ const STREAM_VIEW = location.pathname.includes('/public/');
 // (no recording). It plays once per new fire or confirmed crash: not for medical calls, not for
 // "possible crash" slowdowns, and not for calls restored after a reconnect.
 const toned = new Set();
-let toneCtx = null, condLoads = 0;   // condLoads: no tornado tone for warnings already out when the page opens
+let toneCtx = null;
 function toneFor(i) {
   if (!i || toned.has(i.id)) return;
   toned.add(i.id);
