@@ -156,8 +156,9 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 .wind b{font:800 23px/1 Outfit,sans-serif}
 .wind span{display:block;font:700 10.5px/1.15 Outfit,sans-serif}
 .wind em{display:block;font:600 10.5px/1.15 Inter,sans-serif;font-style:normal;color:#e8f1fa}
+#map.wind-show .lbl,#map.wind-show .cty{display:none}   /* town and county names off while the wind numbers show */
 .wind b small{font:800 14px/1 Outfit,sans-serif;margin-left:2px}
-.wind.bare{background:none;border:0;padding:0;text-shadow:0 0 3px #000,0 0 6px #000,0 1px 2px #000}
+.wind.bare{color:#fff;background:none;border:0;padding:0;text-shadow:0 0 3px #000,0 0 6px #000,0 1px 2px #000}
 #windBox{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:900;background:#0b1726e6;border:1px solid var(--line);border-radius:10px;padding:8px 16px;text-align:center;display:none;pointer-events:none}
 #windBox.show{display:block}
 #windBox b{display:block;font:800 20px/1.2 Outfit,sans-serif;color:#fff}
@@ -786,7 +787,7 @@ function drawWind(kind) {
   for (const w of winds) {             // just the number and the station's name, right on the map
     const v = gust ? w.gust : w.mph;
     if (v == null) continue;
-    L.marker([w.lat, w.lon], {icon:L.divIcon({html:`<div class="wind bare" style="color:${windColor(v)}"><b>${v}${!gust && compass(w.dir) ? `<small>${compass(w.dir)}</small>` : ''}</b><em>${esc(w.town)}</em></div>`,
+    L.marker([w.lat, w.lon], {icon:L.divIcon({html:`<div class="wind bare"><b>${v}${!gust && compass(w.dir) ? `<small>${compass(w.dir)}</small>` : ''}</b><em>${esc(w.town)}</em></div>`,
       className:'windIcon', iconSize:[0, 0]}), pane:'windPane', interactive:false}).addTo(windLayer);
   }
   const box = document.getElementById('windBox');
@@ -801,11 +802,12 @@ function windShow() {
   if (ring) { map.removeLayer(ring); ring = null; }
   map.closePopup();
   map.flyToBounds(OVERVIEW, {duration:1.6});
-  map.getPane('shieldPane').style.display = 'none';          // road signs off while the wind numbers show
+  map.getPane('shieldPane').style.display = 'none';          // road signs and town names off while the wind numbers show
+  mapEl.classList.add('wind-show');
   drawWind('speed');
   radarEndTimer = setTimeout(() => { drawWind('gust'); radarEndTimer = setTimeout(radarDone, WIND_SECS); }, WIND_SECS);
 }
-function windClear() { windLayer.clearLayers(); document.getElementById('windBox')?.classList.remove('show'); map.getPane('shieldPane').style.display = ''; }
+function windClear() { windLayer.clearLayers(); document.getElementById('windBox')?.classList.remove('show'); map.getPane('shieldPane').style.display = ''; mapEl.classList.remove('wind-show'); }
 setInterval(() => { if (!radarMode && windy() && Date.now() - windLast >= WIND_EVERY && Date.now() - radarLast > 20e3) windShow(); }, 5000);
 
 // ---------- bottom crawl ----------
