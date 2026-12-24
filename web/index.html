@@ -117,9 +117,8 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 .pin{width:22px;height:22px;border-radius:50%;border:3px solid #0b1726;box-shadow:0 0 0 2px currentColor,0 0 18px currentColor;background:currentColor}
 .pin.power{display:flex;align-items:center;justify-content:center;font:800 12px/1 Outfit,sans-serif;color:#1a0f33}
 .pin.power::after{content:'\26A1';color:#1a0f33}
-.pin.safety{display:flex;align-items:center;justify-content:center;font:800 13px/1 Outfit,sans-serif;color:#f2f4f8}
-.pin.safety::after{content:'\26A0';color:#0b1726}
-.legend .sf{display:inline-block;width:12px;height:12px;border-radius:50%;background:#f2f4f8;margin:0 8px 0 3px;vertical-align:middle}
+.pin.safety{width:28px;height:26px;margin:-2px -3px;border:0;border-radius:0;box-shadow:none;background:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2026%2024%22%3E%3Cpath%20d%3D%22M13%201.5%20L25%2022.5%20H1%20Z%22%20fill%3D%22%23ffd23f%22%20stroke%3D%22%230b1726%22%20stroke-width%3D%221.8%22%20stroke-linejoin%3D%22round%22/%3E%3Crect%20x%3D%2211.8%22%20y%3D%228%22%20width%3D%222.4%22%20height%3D%228%22%20rx%3D%221%22%20fill%3D%22%230b1726%22/%3E%3Ccircle%20cx%3D%2213%22%20cy%3D%2219%22%20r%3D%221.4%22%20fill%3D%22%230b1726%22/%3E%3C/svg%3E") center/contain no-repeat;filter:drop-shadow(0 0 5px #ffd23fcc)}
+.legend .sf{display:inline-block;width:15px;height:14px;background:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2026%2024%22%3E%3Cpath%20d%3D%22M13%201.5%20L25%2022.5%20H1%20Z%22%20fill%3D%22%23ffd23f%22%20stroke%3D%22%230b1726%22%20stroke-width%3D%221.8%22%20stroke-linejoin%3D%22round%22/%3E%3Crect%20x%3D%2211.8%22%20y%3D%228%22%20width%3D%222.4%22%20height%3D%228%22%20rx%3D%221%22%20fill%3D%22%230b1726%22/%3E%3Ccircle%20cx%3D%2213%22%20cy%3D%2219%22%20r%3D%221.4%22%20fill%3D%22%230b1726%22/%3E%3C/svg%3E") center/contain no-repeat;margin:0 6px 0 2px;vertical-align:middle}
 .legend .pw{display:inline-block;width:12px;height:12px;border-radius:50%;background:#b48cff;margin:0 8px 0 3px;vertical-align:middle}
 .pin.focus{animation:pulse 1.6s ease-out infinite}
 .pin.traffic{background:transparent;border:3px dashed currentColor;box-shadow:0 0 12px currentColor}
@@ -291,7 +290,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 {
 const MI = 1609.344;
 const OVERVIEW = [[37.05,-76.30],[39.85,-74.98]];   // the whole Delmarva peninsula
-const COLORS = {medical:'#ff5c8a', fire:'#ff7a1a', crash:'#ffd23f', power:'#b48cff', safety:'#f2f4f8', other:'#4fb3e8'};
+const COLORS = {medical:'#ff5c8a', fire:'#ff7a1a', crash:'#ffd23f', power:'#b48cff', safety:'#ffd23f', other:'#4fb3e8'};
 let cfg = {zoom_radius_miles:5, rotate_2_to_5:60, rotate_6_to_9:45, rotate_10_plus:30,
            clear_after_under_control:30, clear_after_traffic_impact:180};
 
