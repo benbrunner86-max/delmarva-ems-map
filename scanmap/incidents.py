@@ -19,6 +19,16 @@ _run = format(int(time.time()) % 1000000, "x")      # keeps ids unique across re
 log = logging.getLogger(__name__)
 
 
+# dispatch shorthand spelled out for viewers (run logs list fire dispatches as "EFD")
+_SPELL_OUT = [(re.compile(r"\bEFD\b", re.I), "Fire Dispatch")]
+
+
+def spell_out(text: str) -> str:
+    for pat, words in _SPELL_OUT:
+        text = pat.sub(words, text or "")
+    return text
+
+
 def street_name(street: str) -> str:
     """'600 block of Race Street' -> 'Race Street'  (no house numbers on the map)."""
     s = re.sub(r"^\s*\d+[a-z]?\s*(block\s+of\s+)?", "", street or "", flags=re.I)
@@ -151,6 +161,10 @@ class IncidentBoard:
             # calls outside the covered area (most of New Castle County) are dropped
             self.history = {k: r for k, r in self.history.items()
                             if _covered(r.get("county", ""), r.get("town", ""), r.get("lat"), r.get("lon"))}
+            for rec in self.history.values():
+                for k in ("nature", "details", "label"):
+                    if rec.get(k):
+                        rec[k] = spell_out(rec[k])
             # calls still open when the bot last stopped go back on the board as they were, and carry on
             # (updated by new reports, cleared by their feed or when they go stale, as usual)
             for rec in self.history.values():
@@ -313,6 +327,7 @@ class IncidentBoard:
         return True
 
     async def add(self, inc: Incident, transcript: str):
+        inc.nature, inc.details = spell_out(inc.nature), spell_out(inc.details)
         if inc.chart_key and inc.chart_key in self.removed_keys:
             return                                       # removed by hand earlier
         if not _covered(inc.county, inc.town, inc.lat, inc.lon):
