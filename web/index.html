@@ -1095,8 +1095,8 @@ function toneFor(i) {
     const t0 = toneCtx.currentTime + 0.05, out = toneCtx.createGain();
     out.gain.value = 0.35;
     out.connect(toneCtx.destination);
-    // fire: long two-tone page; crash: same tones, shorter
-    const [a, b] = isFire ? [[853.2, 1.0], [960.0, 3.0]] : [[853.2, 0.6], [960.0, 1.4]];
+    // fire: high-then-low EMS page tone (794 Hz, then 346 Hz); crash: same tones, shorter
+    const [a, b] = isFire ? [[794.0, 1.1], [346.0, 3.1]] : [[794.0, 0.6], [346.0, 1.4]];
     const seg = (freq, start, len) => {
       const o = toneCtx.createOscillator(), g = toneCtx.createGain();
       o.type = 'sine'; o.frequency.value = freq;
