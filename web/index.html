@@ -983,6 +983,14 @@ function showExtra() {
   }
   return false;
 }
+// calls the map zooms to: the active ones; with fewer than 3 active, those plus the 5 newest calls
+function tourCalls() {
+  const live = incidents.filter(i => i.phase !== 'cleared' && i.phase !== 'under_control');
+  if (live.length >= 3) return live;
+  const newest = new Set(incidents.filter(i => !live.includes(i))
+    .sort((a, b) => (b.first_called || 0) - (a.first_called || 0)).slice(0, 5));
+  return incidents.filter(i => live.includes(i) || newest.has(i));
+}
 function step() {
   const was = showingArea;
   flashLayer.clearLayers();
@@ -991,15 +999,17 @@ function step() {
   if (!incidents.length) { if (!showExtra()) overview(); return; }
   if (!was && sinceExtra >= EXTRA_EVERY && showExtra()) return;
   sinceExtra++;
-  const idx = incidents.findIndex(i => i.id === focusId);
-  focus(incidents[(idx + 1) % incidents.length].id, true);
+  const tour = tourCalls();
+  const idx = tour.findIndex(i => i.id === focusId);
+  focus(tour[(idx + 1) % tour.length].id, true);
 }
 
 function schedule() {
   clearTimeout(rotateTimer);
   if (radarMode) return;                  // the radar show resumes the rotation when it ends
   const cur = incidents.find(i => i.id === focusId);
-  let secs = showingArea ? areaSecs : cur ? dwell(cur, incidents.length) : interval(incidents.length);
+  const n = tourCalls().length;
+  let secs = showingArea ? areaSecs : cur ? dwell(cur, n) : interval(n);
   const info = document.getElementById('rotateInfo');
   if (!incidents.length && !extrasList().length) { info.textContent = 'Overview'; nextSwitchAt = 0; curSecs = 0; return; }
   if (!incidents.length && !showingArea && !warnList.length)                       // overview until the next 15-minute moment
