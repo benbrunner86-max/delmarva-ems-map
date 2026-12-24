@@ -75,6 +75,14 @@ class Incident:
         return self.nature
 
     def public(self) -> dict:
+        d = self._public()
+        for k in ("nature", "details", "label"):
+            d[k] = spell_out(d[k])
+        d["reports"] = [{**e, **{k: spell_out(e[k]) for k in ("text", "details") if isinstance(e.get(k), str)}}
+                        if isinstance(e, dict) else e for e in d["reports"]]
+        return d
+
+    def _public(self) -> dict:
         return {
             "id": self.id, "county": self.county, "town": self.town,
             "nature": self.nature, "category": self.category, "details": self.details,
