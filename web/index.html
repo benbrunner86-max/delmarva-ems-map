@@ -764,6 +764,7 @@ function applyConditions(cond, sample) {
   minorList = wxList.filter(a => a.kind !== 'warning');
   // a newly issued warning goes on screen right away, like a new call
   const fresh = warnList.find(a => a.id && !seenWarn.has(a.id));
+  if (condLoads++ && warnList.some(a => a.id && !seenWarn.has(a.id) && a.event === 'Tornado Warning')) toneTornado();
   warnList.forEach(a => a.id && seenWarn.add(a.id));
   if (fresh && had !== undefined && !radarMode && !sample) { showArea(fresh); return; }
   if (!incidents.length && !showingArea && !nextSwitchAt && (wxList.length || roadList.length)) schedule();   // start touring
@@ -1080,7 +1081,7 @@ const STREAM_VIEW = location.pathname.includes('/public/');
 // (no recording). It plays once per new fire or confirmed crash: not for medical calls, not for
 // "possible crash" slowdowns, and not for calls restored after a reconnect.
 const toned = new Set();
-let toneCtx = null;
+let toneCtx = null, condLoads = 0;   // condLoads: no tornado tone for warnings already out when the page opens
 function toneFor(i) {
   if (!i || toned.has(i.id)) return;
   toned.add(i.id);
@@ -1089,29 +1090,45 @@ function toneFor(i) {
   if (!isFire && !isCrash) return;
   if (Date.now() / 1000 - (i.first_called || 0) > 15 * 60) return;      // old call, not a new alarm
   if (!STREAM_VIEW && !music.on) return;                                 // regular page: only with sound on
+  // fire: high-then-low EMS page tone (794 Hz, then 346 Hz); crash: same tones, shorter
+  const [a, b] = isFire ? [[794.0, 1.1], [346.0, 3.1]] : [[794.0, 0.6], [346.0, 1.4]];
+  playTone(seg => { seg([[a[0], 1]], 0, a[1]); seg([[b[0], 1]], a[1], b[1]); }, a[1] + b[1]);
+}
+// a newly issued Tornado Warning: four buzzy alarm beats (618 Hz with overtones), each fading out
+function toneTornado() {
+  if (!STREAM_VIEW && !music.on) return;
+  const parts = [[618, 1], [1236, 0.45], [1854, 0.2], [580, 0.25]];
+  playTone(seg => { for (let k = 0; k < 4; k++) seg(parts, k * 2.25, 1.55, 0.75); }, 3 * 2.25 + 1.55);
+}
+// seg(parts, start, len, fade): parts = [[freq, level], ...]; fade = seconds of slow fade at the end
+function playTone(build, secs) {
   try {
     toneCtx = toneCtx || new (window.AudioContext || window.webkitAudioContext)();
     if (toneCtx.state === 'suspended') toneCtx.resume();
     const t0 = toneCtx.currentTime + 0.05, out = toneCtx.createGain();
     out.gain.value = 0.35;
     out.connect(toneCtx.destination);
-    // fire: high-then-low EMS page tone (794 Hz, then 346 Hz); crash: same tones, shorter
-    const [a, b] = isFire ? [[794.0, 1.1], [346.0, 3.1]] : [[794.0, 0.6], [346.0, 1.4]];
-    const seg = (freq, start, len) => {
-      const o = toneCtx.createOscillator(), g = toneCtx.createGain();
-      o.type = 'sine'; o.frequency.value = freq;
-      g.gain.setValueAtTime(0, start);
-      g.gain.linearRampToValueAtTime(1, start + 0.02);
-      g.gain.setValueAtTime(1, start + len - 0.03);
-      g.gain.linearRampToValueAtTime(0, start + len);
-      o.connect(g); g.connect(out); o.start(start); o.stop(start + len + 0.05);
-    };
-    seg(a[0], t0, a[1]);
-    seg(b[0], t0 + a[1], b[1]);
-    const total = (a[1] + b[1]) * 1000 + 300;                            // music steps back while it sounds
-    if (music.on && !music.audio.paused) {
+    build((parts, start, len, fade) => {
+      const g = toneCtx.createGain(), at = t0 + start, total = parts.reduce((n, p) => n + p[1], 0);
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(1 / total, at + 0.02);
+      if (fade) {
+        g.gain.setValueAtTime(1 / total, at + len - fade);
+        g.gain.exponentialRampToValueAtTime(0.001, at + len);
+      } else {
+        g.gain.setValueAtTime(1 / total, at + len - 0.03);
+        g.gain.linearRampToValueAtTime(0, at + len);
+      }
+      g.connect(out);
+      parts.forEach(([freq, lvl]) => {
+        const o = toneCtx.createOscillator(), lg = toneCtx.createGain();
+        o.type = 'sine'; o.frequency.value = freq; lg.gain.value = lvl;
+        o.connect(lg); lg.connect(g); o.start(at); o.stop(at + len + 0.05);
+      });
+    });
+    if (music.on && !music.audio.paused) {                               // music steps back while it sounds
       const v = music.audio.volume; music.audio.volume = 0.06;
-      setTimeout(() => { music.audio.volume = v; }, total);
+      setTimeout(() => { music.audio.volume = v; }, secs * 1000 + 300);
     }
   } catch (e) {}
 }
@@ -1297,7 +1314,7 @@ function startDemo() {
   document.getElementById('dBusy').onclick = () => { for (let k = 0; k < 12; k++) setTimeout(demoAdd, k * 250); };
   document.getElementById('dClear').onclick = () => demoResolve();
   const SILVER = {kind:'silver', title:'SILVER ALERT', text:'Sample only: 81-year-old man last seen in Easton, driving a silver sedan. If seen, call 911.'};
-  const TORNADO = {event:'Tornado Warning', kind:'warning', counties:['Dorchester'], ends:Date.now() + 45 * 60e3,
+  const TORNADO = {id:'demo-tornado', event:'Tornado Warning', kind:'warning', counties:['Dorchester'], ends:Date.now() + 45 * 60e3,
     shapes:[{type:'Polygon', coordinates:[[[-76.20,38.50],[-75.98,38.47],[-75.93,38.60],[-76.12,38.66],[-76.20,38.50]]]}]};
   document.getElementById('dSilver').onclick = e => demoToggle(e.currentTarget,
     () => demoCond.public_alerts.push(SILVER), () => demoCond.public_alerts = demoCond.public_alerts.filter(a => a !== SILVER));
