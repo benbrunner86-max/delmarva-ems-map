@@ -156,6 +156,10 @@ def _restore(rec: dict) -> Incident:
                    traffic_note=rec.get("traffic_note", ""), clear_at=rec.get("clear_at"))
     if inc.phase not in ("active", "under_control", "traffic"):
         inc.phase = "active"
+    # one-time fix for calls kept "fresh" by feeds re-listing them: a call with no updates at all counts
+    # from its start time (feed-backed road and power calls keep their own clocks)
+    if not inc.reports and inc.source not in ("CHART", "TomTom", "HERE", "Speeds", "Power"):
+        inc.last_heard = min(inc.last_heard, inc.first_called)
     return inc
 
 
