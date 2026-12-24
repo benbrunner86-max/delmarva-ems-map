@@ -924,6 +924,13 @@ function drawAllRoadTraffic(on) {
     L.polyline(pts, {pane:'trafficPane', color:'#3ddc84', weight:major ? 5 : 3.5, opacity:.8, interactive:false}).addTo(trafficLayer);
 }
 function applyConditions(cond, sample) {
+  // watches and advisories issued by county or zone: draw every county they name from our own outlines,
+  // so a watch never shows only part of its area (some zone outlines don't load or belong to other states)
+  for (const a of cond.alerts || []) {
+    if (!a.zones || !(a.counties || []).length || typeof COUNTIES === 'undefined') continue;
+    const rings = a.counties.flatMap(n => (COUNTIES.find(c => c.n === n) || {}).r || []);
+    if (rings.length) { a.rings = rings; a.shapes = []; }
+  }
   lastCond = cond;
   winds = cond.winds || [];
   const pv = cond.preview;                 // a wind show asked for by hand: run it next, once

@@ -414,6 +414,8 @@ class Conditions:
         if url not in self.zone_cache:
             r = await c.get(url)
             j = r.json() if r.status_code == 200 else {}
+            if not j.get("geometry"):
+                return None, ""                          # busy or missing: try again next time, don't remember it
             self.zone_cache[url] = (j.get("geometry"), (j.get("properties") or {}).get("name", ""))
         return self.zone_cache[url]
 
@@ -467,7 +469,7 @@ class Conditions:
                     counties = sorted({COUNTY_FIPS[x] for x in fips if x in COUNTY_FIPS})
                     if not counties:
                         continue
-                shapes, where = [], ""
+                shapes, where, zone_based = [], "", False
                 if is_marine:
                     # marine alerts often cover many zones: keep only the waters around Delmarva,
                     # and name only those
@@ -486,6 +488,7 @@ class Conditions:
                         continue
                 else:
                     shapes = [f["geometry"]] if f.get("geometry") else []
+                    zone_based = not shapes                    # the page draws these from its own county outlines
                     if not shapes:                             # watches: use county/zone outlines
                         # only the zones on the peninsula: an alert that also covers Pennsylvania, New Jersey or
                         # the western shore would otherwise draw (and zoom to) those areas too
@@ -499,7 +502,7 @@ class Conditions:
                                     shapes.append(g)
                 seen.add(p.get("id"))
                 out.append({"id": p.get("id"), "event": event, "kind": kind, "counties": counties,
-                            "marine": is_marine, "where": where,
+                            "marine": is_marine, "where": where, "zones": (not is_marine) and zone_based,
                             "headline": p.get("headline", ""), "ends": p.get("ends") or p.get("expires"),
                             "shapes": shapes})
         # advisories first, then watches, then warnings, so the most serious draw on top
