@@ -166,8 +166,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 .shield{position:absolute;transform:translate(-50%,-50%);filter:drop-shadow(0 1px 2px #000a);line-height:0}
 .shield.st{transform:translate(-50%,-50%) scale(var(--shs,1))}
 /* radar loop and wind maps (whole peninsula): call pins at about half size */
-#map.radar-show .pin,#map.wind-show .pin{transform:scale(.5)}
-#map.radar-show .pin.focus,#map.wind-show .pin.focus{animation:none}
+#map.radar-show .pin,#map.wind-show .pin,#map.radar-show .shield,#map.wind-show .shield{display:none}   /* no call pins or road signs during the radar loop and wind maps */
 /* radar loop (whole peninsula): every sign at half its usual size */
 #map.radar-show .shield{transform:translate(-50%,-50%) scale(.5)}
 #map.radar-show .shield.st{transform:translate(-50%,-50%) scale(calc(var(--shs,1) * .5))}
