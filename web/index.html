@@ -25,11 +25,11 @@ html.fit169 #list b{font-size:17.5px}
 html.fit169 #list small{font-size:15px}
 html.fit169 #list .st,html.fit169 #list b .alarm{font-size:12.5px}
 html.fit169 aside h2{font-size:16.5px}
-html.fit169 .leaflet-popup-content{font-size:23px;min-width:390px;max-height:480px}
-html.fit169 .leaflet-popup-content h3{font-size:28px}
-html.fit169 .leaflet-popup-content .meta,html.fit169 .leaflet-popup-content .loc span,html.fit169 .leaflet-popup-content .also{font-size:19.5px}
-html.fit169 .leaflet-popup-content .also b{font-size:18px}
-html.fit169 .leaflet-popup-content .tag{font-size:19.5px}
+html.fit169 .leaflet-popup-content{font-size:19px;min-width:390px;max-height:480px}
+html.fit169 .leaflet-popup-content h3{font-size:24px}
+html.fit169 .leaflet-popup-content .meta,html.fit169 .leaflet-popup-content .loc span,html.fit169 .leaflet-popup-content .also{font-size:16px}
+html.fit169 .leaflet-popup-content .also b{font-size:15px}
+html.fit169 .leaflet-popup-content .tag{font-size:16px}
 html.fit169 #crawl{height:46px}
 html.fit169 #crawl .lab{font-size:17px}
 html.fit169 #crawl .track>.copy>span{font-size:18.5px}
@@ -92,6 +92,12 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 #list b .alarm{font-size:10px;margin-left:6px}
 #list small{display:block;color:var(--dim);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .empty{color:var(--dim);padding:8px 16px;font-size:14px}
+#cam{display:none;margin:0 8px 8px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#000;flex:none}
+#cam.on{display:block}
+#cam video{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#000}
+#cam p{margin:0;padding:5px 9px;font-size:12px;color:var(--dim);background:var(--bg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cam p b{color:var(--ink);font-weight:600}
+html.fit169 #cam p{font-size:15px}
 .tabs{display:flex;gap:4px;padding:10px 8px 6px}
 .tabs button{flex:1;background:none;border:1px solid var(--line);border-radius:6px;color:var(--dim);font:600 13px/1 inherit;padding:9px 6px;min-height:36px}
 .tabs button[aria-selected=true]{background:#4fb3e81f;border-color:var(--sky);color:var(--ink)}
@@ -180,6 +186,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
   <aside>
     <h2>Calls in the last 24 hours <small id="newestNote">newest first</small></h2>
     <ul id="list"></ul>
+    <div id="cam"><video muted playsinline autoplay></video><p><b>Traffic camera</b> · <span></span></p></div>
     <div class="empty" id="emptyMsg">No calls in the last 24 hours. Showing all of Delmarva.</div>
     <div id="demo">
       <p>Demo mode: sample calls, not real dispatch traffic.</p>
@@ -263,6 +270,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.17/hls.min.js"></script>
 <script src="counties.js"></script>
 <script src="roads.js"></script>
 <script src="labels.js"></script>
@@ -740,6 +748,7 @@ function radarTick() {                    // bold loop, slow enough to follow th
   radarTimer = setTimeout(() => { radarFrame((radarIdx + 1) % radarFrames.length); radarTick(); }, wait);
 }
 function radarShow() {                    // every 5 minutes: the whole peninsula, radar bold, about 45 s
+  camHide();
   radarMode = true; radarLast = Date.now();
   clearTimeout(rotateTimer);
   if (ring) { map.removeLayer(ring); ring = null; }
@@ -825,6 +834,7 @@ function drawWind(kind) {
   document.getElementById('rotateInfo').textContent = gust ? 'Wind gusts' : 'Wind speeds';
 }
 function windShow() {
+  camHide();
   radarMode = 'wind'; windLast = Date.now();
   clearTimeout(rotateTimer);
   if (ring) { map.removeLayer(ring); ring = null; }
@@ -933,6 +943,7 @@ function applyConditions(cond, sample) {
   }
   lastCond = cond;
   winds = cond.winds || [];
+  if (cond.cameras && cond.cameras.length) cams = cond.cameras;
   const pv = cond.preview;                 // a wind show asked for by hand: run it next, once
   if (pv && pv.kind === 'wind' && pv.at !== applyConditions.pvAt) {
     const first = applyConditions.pvAt === undefined; applyConditions.pvAt = pv.at;
@@ -1053,6 +1064,36 @@ function interval(n) {
   return cfg.rotate_10_plus;
 }
 
+// ---- traffic camera under the call list: the nearest public camera, only if within a mile of the call
+let cams = [], camHls = null, camFor = null;
+const camBox = document.getElementById('cam'), camVid = camBox.querySelector('video');
+function camHide() {
+  camFor = null; camBox.classList.remove('on');
+  if (camHls) { camHls.destroy(); camHls = null; }
+  camVid.removeAttribute('src'); try { camVid.load(); } catch (e) {}
+}
+function camShow(i) {
+  if (!i || i.lat == null) return camHide();
+  const here = L.latLng(i.lat, i.lon);
+  let best = null, bestD = Infinity;
+  for (const c of cams) { const d = here.distanceTo([c.lat, c.lon]); if (d < bestD) { best = c; bestD = d; } }
+  if (!best || bestD > MI) return camHide();
+  const mi = bestD / MI;
+  camBox.querySelector('span').textContent = `${best.title} · ${mi < 0.1 ? 'at the scene' : mi.toFixed(1) + ' mi away'} · ${best.src}`;
+  if (camFor === best.hls) return;
+  camHide(); camFor = best.hls;
+  const fail = () => { if (camFor === best.hls) camHide(); };
+  if (window.Hls && Hls.isSupported()) {
+    camHls = new Hls({liveSyncDurationCount:2, maxBufferLength:10});
+    camHls.on(Hls.Events.MANIFEST_PARSED, () => { camBox.classList.add('on'); camVid.play().catch(() => {}); });
+    camHls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) fail(); });
+    camHls.loadSource(best.hls); camHls.attachMedia(camVid);
+  } else if (camVid.canPlayType('application/vnd.apple.mpegurl')) {
+    camVid.src = best.hls; camVid.onloadedmetadata = () => { camBox.classList.add('on'); camVid.play().catch(() => {}); };
+    camVid.onerror = fail;
+  }
+}
+
 function focus(id, restartTimer) {
   radarStop();
   const i = incidents.find(x => x.id === id);
@@ -1067,11 +1108,13 @@ function focus(id, restartTimer) {
   render();
   listToTop();
   setTimeout(() => markers.get(id)?.openPopup(), 900);
+  camShow(i);
   if (restartTimer) schedule();
 }
 
 function overview() {
   radarStop();
+  camHide();
   focusId = null;
   if (ring) { map.removeLayer(ring); ring = null; }
   map.closePopup();
@@ -1168,6 +1211,7 @@ function extrasList() { return [...warnList, ...minorList, ...roadList]; }
 // weather and roads take turns, so a long list of marine and weather alerts can't crowd out the road closures
 let extraTurn = 0, wxXIdx = -1, roadXIdx = -1;
 function showExtra() {
+  camHide();
   const wxs = [...warnList, ...minorList], roads = roadList;
   for (let pass = 0; pass < 2; pass++) {
     const useRoad = (extraTurn + pass) % 2 === 1;

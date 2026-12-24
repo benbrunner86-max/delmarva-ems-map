@@ -209,7 +209,8 @@ class Conditions:
         await asyncio.gather(self._loop(self.speeds, 60), self._loop(self.temps, 600),
                              self._loop(self.alerts, 60), self._loop(self.signs, 60),
                              self._loop(self.ice, 600), self._loop(self.news_alerts, 300),
-                             self._loop(self.roadwork, 300), self._loop(self.winds, 600))
+                             self._loop(self.roadwork, 300), self._loop(self.winds, 600),
+                             self._loop(self.cameras, 3600))
 
     async def news_alerts(self) -> bool:
         return self.refresh_alerts()        # drops alerts that have gone 72 hours without a new report
@@ -292,6 +293,44 @@ class Conditions:
                     await self.on_slowdown(ev, True)
                 except Exception as e:
                     log.warning("slowdown clear failed: %s", e)
+
+    # ------------------------------------------------------------- cameras
+    async def cameras(self) -> bool:
+        """Public traffic cameras on Delmarva (MD CHART and DelDOT live video), so the page can show
+        the nearest one under the call list. Both agencies publish these streams for public viewing."""
+        import httpx
+        from .winds import on_delmarva
+        out = []
+        async with httpx.AsyncClient(timeout=30, headers={"User-Agent": "DelmarvaIncidentsNow/1.0"}) as c:
+            try:
+                r = await c.get("https://chartexp1.sha.maryland.gov/CHARTExportClientService/getCameraMapDataJSON.do")
+                for x in r.json().get("data") or []:
+                    la, lo = x.get("lat"), x.get("lon")
+                    if la is None or lo is None or not on_delmarva(la, lo):
+                        continue
+                    if x.get("commMode") != "ONLINE" or not x.get("cctvIp") or not x.get("id"):
+                        continue
+                    out.append({"lat": la, "lon": lo, "title": str(x.get("description") or "").title(),
+                                "src": "MD CHART",
+                                "hls": f"https://{x['cctvIp']}/rtplive/{x['id']}/playlist.m3u8"})
+            except Exception as e:
+                log.warning("CHART cameras failed: %s", e)
+            try:
+                r = await c.get("https://tmc.deldot.gov/json/videocamera.json")
+                for x in r.json().get("videoCameras") or []:
+                    la, lo = x.get("lat"), x.get("lon")
+                    url = (x.get("urls") or {}).get("m3u8s")
+                    if la is None or lo is None or not url or not x.get("enabled") or not on_delmarva(la, lo):
+                        continue
+                    out.append({"lat": la, "lon": lo, "title": str(x.get("title") or "").title(),
+                                "src": "DelDOT", "hls": url.replace(":443/", "/")})
+            except Exception as e:
+                log.warning("DelDOT cameras failed: %s", e)
+        if not out:
+            return False
+        self.state["cameras"] = out
+        log.info("cameras: %d on Delmarva", len(out))
+        return True
 
     # --------------------------------------------------------------- winds
     async def winds(self) -> bool:
