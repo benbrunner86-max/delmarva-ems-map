@@ -92,6 +92,23 @@ def _shore_grid() -> dict:
     return _SHORE_GRID
 
 
+def _center_on_delmarva(geom) -> bool:
+    """True when the middle of a land zone's outline lies in one of the covered counties."""
+    from .winds import on_delmarva
+    pts, stack = [], [(geom or {}).get("coordinates")]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, list) and len(x) >= 2 and all(isinstance(v, (int, float)) for v in x[:2]):
+            pts.append(x)
+        elif isinstance(x, list):
+            stack.extend(x)
+    if not pts:
+        return False
+    lo = sum(p[0] for p in pts) / len(pts)
+    la = sum(p[1] for p in pts) / len(pts)
+    return on_delmarva(la, lo)
+
+
 def _touches_delmarva(geom, km: float = 4.0) -> bool:
     """True when a marine zone reaches within about 4 km of the peninsula's shore (so the
     Chesapeake, Choptank, Tangier Sound, Delaware Bay and ocean zones count, but not Baltimore
@@ -431,10 +448,15 @@ class Conditions:
                 else:
                     shapes = [f["geometry"]] if f.get("geometry") else []
                     if not shapes:                             # watches: use county/zone outlines
-                        for z in p.get("affectedZones", [])[:12]:
+                        # only the zones on the peninsula: an alert that also covers Pennsylvania, New Jersey or
+                        # the western shore would otherwise draw (and zoom to) those areas too
+                        for z in p.get("affectedZones", [])[:60]:
                             if any(k in z for k in ("/county/", "/forecast/", "/marine/", "/coastal/")):
+                                code = z.rstrip("/").rsplit("/", 1)[-1]          # e.g. MDC041, MDZ019, PAZ070
+                                if code[:2] not in ("MD", "DE", "VA"):
+                                    continue
                                 g = await self._zone_shape(c, z)
-                                if g:
+                                if g and _center_on_delmarva(g):
                                     shapes.append(g)
                 seen.add(p.get("id"))
                 out.append({"id": p.get("id"), "event": event, "kind": kind, "counties": counties,
