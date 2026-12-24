@@ -759,8 +759,23 @@ function radarShow() {                    // every 5 minutes: the whole peninsul
   map.flyToBounds(OVERVIEW, {duration:1.6});
   document.getElementById('rotateInfo').textContent = 'Radar · last 2 hours';
   radarLayersOn();
-  setTimeout(() => { if (radarMode) { radarFrame(0); radarTick(); } }, 1800);   // after the zoom-out
-  radarEndTimer = setTimeout(radarDone, RADAR_SHOW);
+  // The older frames only download once the show starts (and the zoomed-out view needs new tiles), so the
+  // latest radar shows bold right away while the rest load; the loop starts once every frame is in
+  // (8 s at most), and the show's 45 s count from then.
+  setTimeout(() => {
+    if (radarMode !== true) return;
+    radarFrame(radarFrames.length - 1);
+    const t0 = Date.now();
+    const ready = () => {
+      if (radarMode !== true) return;
+      const loading = radarFrames.some(f => f.layer.isLoading && f.layer.isLoading());
+      if (loading && Date.now() - t0 < 8000) { radarTimer = setTimeout(ready, 250); return; }
+      radarFrame(0); radarTick();
+      clearTimeout(radarEndTimer); radarEndTimer = setTimeout(radarDone, RADAR_SHOW);
+    };
+    ready();
+  }, 1700);                                                            // after the zoom-out
+  radarEndTimer = setTimeout(radarDone, RADAR_SHOW + 12e3);            // safety net
 }
 function radarStop() {                    // back to the faint loop (a new call can also end the show early)
   if (!radarMode) return false;
