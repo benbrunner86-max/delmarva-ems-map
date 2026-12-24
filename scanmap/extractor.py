@@ -25,7 +25,7 @@ local town and road names. Return ONLY a JSON object, no other text:
   "action": "new" | "update" | "ignore",
   "incident_id": "<id of the open incident this updates, if action is update>",
   "nature": "<short call type, e.g. 'Fall injury', 'Chest pain', 'MVA with injuries', 'Structure fire'>",
-  "category": "medical" | "fire" | "crash" | "other",
+  "category": "medical" | "fire" | "crash" | "safety" | "other",
   "details": "<one short line of key facts, e.g. '78 y/o female, possible hip injury'>",
   "street": "<street address or block or intersection as spoken, else empty>",
   "town": "<town name>",
@@ -58,6 +58,10 @@ Rules:
   Elementary'). Never guess one, and leave it empty for houses, apartments and roads.
 - Alarms: set "alarm" when a fire is dispatched (usually 1) and whenever traffic upgrades it
   ("strike a second alarm", "go to the third alarm", "upgrade to a 2nd"). Never lower it.
+- category "safety" = a public safety notice for an area rather than a single patient, fire or crash:
+  police activity / avoid the area, shelter in place, evacuation, flooded or high-water roads,
+  hazmat or gas leak with people told to stay away, a missing-person search area. nature should say
+  what to do, e.g. 'Police activity, avoid the area', 'Evacuation in progress', 'Flooding, road closed'.
 - Leave out patient names. Never put a person's name in details."""
 
 
@@ -190,7 +194,7 @@ on the map. Return ONLY a JSON object:
   "incident_id": "<id of the call it is about, if attach>",
   "summary": "<one short line of what the report adds; no personal names, and don't mention where it came from (no 'Facebook', 'CHART', 'Nextdoor', page names)>",
   "nature": "<if new: short call type>",
-  "category": "medical" | "fire" | "crash" | "other",
+  "category": "medical" | "fire" | "crash" | "safety" | "other",
   "details": "<if new: one short line>",
   "town": "<town if known>",
   "street": "<street or road if known>",
@@ -206,6 +210,8 @@ Rules:
   emergency or road closure in the covered counties that isn't on the map. Never "new" for resident posts.
 - ignore: old news, events, fundraisers, recaps of past calls, anything outside the covered counties,
   anything you can't tie to a current emergency.
+- category "safety" for public safety notices: police activity / avoid the area, shelter in place,
+  evacuations, flooded roads, hazmat. Official notices like these are "new" when not on the map.
 - Never put a person's name in summary or details."""
 
 
@@ -222,6 +228,13 @@ def _keyword_report(rep, incidents: list[dict]) -> dict:
             return {"action": "attach", "incident_id": best[1]["id"], "summary": rep.lanes or rep.text[:90]}
         return {"action": "new", "nature": "Traffic incident", "category": "crash",
                 "details": rep.text[:90], "cross_streets": rep.text[:60], "traffic_impact": True}
+    from .incidents import is_safety_notice
+    if getattr(rep, "official", False) and is_safety_notice(rep.text):       # official public safety notice
+        nature = ("Evacuation in progress" if "evacuat" in t else "Shelter in place" if "shelter" in t
+                  else "Flooding, avoid the area" if ("flood" in t or "high water" in t)
+                  else "Police activity, avoid the area" if "police" in t else "Public safety notice")
+        return {"action": "new", "nature": nature, "category": "safety", "details": rep.text[:110],
+                "town": "", "street": "", "traffic_impact": False}
     for i in incidents:
         if i.get("town") and i["town"].lower() in t:
             return {"action": "attach", "incident_id": i["id"], "summary": rep.text[:110]}

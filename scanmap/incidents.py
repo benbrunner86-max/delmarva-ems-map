@@ -23,6 +23,16 @@ log = logging.getLogger(__name__)
 _SPELL_OUT = [(re.compile(r"\bEFD\b", re.I), "Fire Dispatch")]
 
 
+# public safety notices: "avoid the area", police activity, shelter in place, evacuations, flooding
+_SAFETY = re.compile(r"avoid the (?:area|vicinity|road|roadway|intersection)|police activity|heavy police presence"
+                     r"|shelter[- ]in[- ]place|evacuat|(?:flood|flooding|high water)\b.{0,40}\b(?:closed|avoid|impassable)"
+                     r"|(?:closed|impassable)\b.{0,30}\b(?:flood|flooding|high water)|public safety (?:alert|notice)", re.I)
+
+
+def is_safety_notice(*texts: str) -> bool:
+    return bool(_SAFETY.search(" ".join(t or "" for t in texts)))
+
+
 def spell_out(text: str) -> str:
     for pat, words in _SPELL_OUT:
         text = pat.sub(words, text or "")
@@ -336,6 +346,8 @@ class IncidentBoard:
 
     async def add(self, inc: Incident, transcript: str):
         inc.nature, inc.details = spell_out(inc.nature), spell_out(inc.details)
+        if inc.category in ("other", "") and is_safety_notice(inc.nature, inc.details):
+            inc.category = "safety"
         if inc.chart_key and inc.chart_key in self.removed_keys:
             return                                       # removed by hand earlier
         if not _covered(inc.county, inc.town, inc.lat, inc.lon):

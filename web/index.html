@@ -117,6 +117,9 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 .pin{width:22px;height:22px;border-radius:50%;border:3px solid #0b1726;box-shadow:0 0 0 2px currentColor,0 0 18px currentColor;background:currentColor}
 .pin.power{display:flex;align-items:center;justify-content:center;font:800 12px/1 Outfit,sans-serif;color:#1a0f33}
 .pin.power::after{content:'\26A1';color:#1a0f33}
+.pin.safety{display:flex;align-items:center;justify-content:center;font:800 13px/1 Outfit,sans-serif;color:#f2f4f8}
+.pin.safety::after{content:'\26A0';color:#0b1726}
+.legend .sf{display:inline-block;width:12px;height:12px;border-radius:50%;background:#f2f4f8;margin:0 8px 0 3px;vertical-align:middle}
 .legend .pw{display:inline-block;width:12px;height:12px;border-radius:50%;background:#b48cff;margin:0 8px 0 3px;vertical-align:middle}
 .pin.focus{animation:pulse 1.6s ease-out infinite}
 .pin.traffic{background:transparent;border:3px dashed currentColor;box-shadow:0 0 12px currentColor}
@@ -264,7 +267,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 {
 const MI = 1609.344;
 const OVERVIEW = [[37.05,-76.30],[39.85,-74.98]];   // the whole Delmarva peninsula
-const COLORS = {medical:'#ff5c8a', fire:'#ff7a1a', crash:'#ffd23f', power:'#b48cff', other:'#4fb3e8'};
+const COLORS = {medical:'#ff5c8a', fire:'#ff7a1a', crash:'#ffd23f', power:'#b48cff', safety:'#f2f4f8', other:'#4fb3e8'};
 let cfg = {zoom_radius_miles:5, rotate_2_to_5:60, rotate_6_to_9:45, rotate_10_plus:30,
            clear_after_under_control:30, clear_after_traffic_impact:180};
 
@@ -428,7 +431,7 @@ map.on('zoomend', zoomClass); zoomClass();
 const legend = L.control({position:'bottomleft'});
 legend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.innerHTML =
   '<div><i style="background:#3ddc84"></i>Traffic moving (50+ mph)</div><div><i style="background:#ffd23f"></i>Slow (30–49 mph)</div><div><i style="background:#ff3b3b"></i>Heavy (under 30 mph)</div>' +
-  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="radar"></i>Radar, last 2 hours</div><div><span class="rw closure"></span>Road closed</div><div><span class="rw work"></span>Lane closure / work zone</div><div><span class="pw"></span>Power outage</div><div id="wxLegend"></div>' +
+  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="radar"></i>Radar, last 2 hours</div><div><span class="rw closure"></span>Road closed</div><div><span class="rw work"></span>Lane closure / work zone</div><div><span class="pw"></span>Power outage</div><div><span class="sf"></span>Public safety notice</div><div id="wxLegend"></div>' +
   '<div class="credit" id="musicCredit"></div>';
   return d; };
 legend.addTo(map);
@@ -515,6 +518,9 @@ const WX_COLORS = {
   'Cold Weather Advisory':'#afeeee', 'Wind Chill Advisory':'#afeeee', 'High Surf Advisory':'#ba55d3',
   'Low Water Advisory':'#a52a2a', 'Air Stagnation Advisory':'#808080', 'Ashfall Advisory':'#696969',
 };
+// tropical watches are always drawn, listed and toured, like warnings
+const bigWatch = a => a.kind === 'watch' && /^(Hurricane|Tropical Storm|Storm Surge|Typhoon) Watch$/.test(a.event || '');
+const shownAlways = a => a.kind === 'warning' || bigWatch(a);
 const wxColor = a => WX_COLORS[a.event] || (a.kind === 'warning' ? '#ff3b3b' : a.kind === 'watch' ? '#ffd23f' : '#9ad0ff');
 // dark text on light badges, white text on dark ones
 const inkOn = hex => { const n = parseInt(hex.slice(1), 16), r = n >> 16, g = n >> 8 & 255, b = n & 255;
@@ -541,8 +547,8 @@ function drawAlerts(alerts) {
   alertLayer.clearLayers();
   const keyed = new Map();
   for (const a of alerts || []) {
-    if (a.kind === 'warning' || minorWindow()) keyed.set(a.event, a);
-    if (a.kind === 'warning') drawAlertShapes(a, alertLayer);     // watches/advisories: only when the tour shows them
+    if (shownAlways(a) || minorWindow()) keyed.set(a.event, a);
+    if (shownAlways(a)) drawAlertShapes(a, alertLayer);     // watches/advisories: only when the tour shows them
   }
   // legend lists only the watches and warnings in effect right now, warnings first
   const lg = document.getElementById('wxLegend');
@@ -689,16 +695,16 @@ function drawCrawl(cond, sample) {
   const shortWhere = w => { const parts = String(w || 'Bay waters').split(';').map(x => x.trim()).filter(Boolean);
     return parts[0] + (parts.length > 1 ? ` and ${parts.length - 1} more area${parts.length > 2 ? 's' : ''}` : ''); };
   const CRAWL_SKIP = new Set(['Small Craft Advisory', 'Frost Advisory']);          // map only, never in the crawl
-  const wx = (cond.alerts || []).filter(a => !CRAWL_SKIP.has(a.event) && (a.kind === 'warning' || minorWindow())).sort((x, y) => ({warning:0, watch:1, advisory:2}[x.kind] - {warning:0, watch:1, advisory:2}[y.kind]));
+  const wx = (cond.alerts || []).filter(a => !CRAWL_SKIP.has(a.event) && (shownAlways(a) || minorWindow())).sort((x, y) => ({warning:0, watch:1, advisory:2}[x.kind] - {warning:0, watch:1, advisory:2}[y.kind]));
   const wxItem = a => { const c = wxColor(a);
     if (a.kind === 'advisory') return `<span><b class="w" style="background:transparent;color:${c};border:1.5px dotted ${c}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`;
     return `<span><b class="w" style="background:${c};color:${inkOn(c)}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`; };
   const pubItem = a => `<span><b class="w pa ${esc(a.kind)}">${esc(a.title)}</b> ${esc(String(a.text || '').replace(new RegExp('^' + a.title + '[:\\s-]*', 'i'), ''))}</span>`;
   let items, label = 'Weather', mode = '';
   if (pub.length) {
-    items = [...pub.map(pubItem), ...wx.filter(a => a.event === 'Tornado Warning').map(wxItem)];
+    items = [...pub.map(pubItem), ...wx.filter(a => /^(Tornado|Hurricane|Extreme Wind) Warning$/.test(a.event)).map(wxItem)];
     label = 'Alert'; mode = 'pa';
-  } else if (wx.some(a => a.kind === 'warning')) {
+  } else if (wx.some(shownAlways)) {
     items = wx.map(wxItem);
   } else {
     items = [...wx.map(wxItem), ...(cond.temps || []).map(t => `<span class="t">${esc(t.town)} <b>${esc(t.f)}°</b></span>`)];
@@ -765,8 +771,8 @@ function applyConditions(cond, sample) {
   drawIce(cond.ice); drawAlerts(cond.alerts); drawCrawl(cond, sample); drawRoadwork(cond.roadwork);
   const had = wxList.length;
   wxList = (cond.alerts || []).filter(a => (a.shapes || []).length || (a.rings || []).length);
-  warnList = wxList.filter(a => a.kind === 'warning');
-  minorList = wxList.filter(a => a.kind !== 'warning');
+  warnList = wxList.filter(shownAlways);
+  minorList = wxList.filter(a => !shownAlways(a));
   // a newly issued warning goes on screen right away, like a new call
   const fresh = warnList.find(a => a.id && !seenWarn.has(a.id));
   if (condLoads++ && warnList.some(a => a.id && !seenWarn.has(a.id) && a.event === 'Tornado Warning')) toneTornado();
@@ -782,7 +788,7 @@ let focusId = null, rotateTimer = null, nextSwitchAt = 0, curSecs = -1;
 let ring = null;
 
 function pinClass(i, focus) {
-  return 'pin' + (i.category === 'power' ? ' power' : '') + (i.phase === 'traffic' ? ' traffic' : '') + (i.phase === 'under_control' ? ' done' : '')
+  return 'pin' + (i.category === 'power' ? ' power' : i.category === 'safety' ? ' safety' : '') + (i.phase === 'traffic' ? ' traffic' : '') + (i.phase === 'under_control' ? ' done' : '')
     + (i.phase === 'cleared' ? ' cleared' : '') + (focus ? ' focus' : '');
 }
 // fires: street name; crashes: cross streets + nearby landmark; medical: town only
@@ -948,7 +954,7 @@ function showArea(which) {
   const layer = L.featureGroup([...(a.shapes || []).map(g => L.geoJSON(g)), ...(a.rings || []).map(r => L.polygon(r))]);
   const b = layer.getBounds();
   if (!b.isValid()) return false;
-  const minor = a.kind !== 'warning';
+  const minor = !shownAlways(a);
   showingArea = minor ? 'minor' : 'warn'; areaSecs = EXTRA_SECS;
   flashLayer.clearLayers();
   if (minor) {                         // list it in the crawl and legend for a couple of minutes
@@ -1222,6 +1228,7 @@ async function start() {
 // ----- demo: a browser-side stand-in for the bot, using the same rules -----
 const SAMPLES = [
   ['Wicomico','Salisbury',38.383,-75.585,'Power outage','power','1,240 customers without power · ZIP 21804',false],
+  ['Talbot','Easton',38.770,-76.075,'Police activity, avoid the area','safety','Sample only: heavy police presence on Washington St',false],
   ['Talbot','Easton',38.776,-76.072,'Fall injury','medical','78 y/o female, possible hip injury',false],
   ['Wicomico','Salisbury',38.366,-75.575,'MVA with injuries','crash','2 vehicles, one in the roadway',true,'','Rt 50 EB at Rt 13','near downtown Salisbury'],
   ["Queen Anne's",'Stevensville',38.984,-76.309,'Chest pain','medical','54 y/o male, conscious and breathing',false],
