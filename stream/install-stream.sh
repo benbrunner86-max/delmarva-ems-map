@@ -13,7 +13,7 @@ say "Installing the screen, sound and video tools…"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q xvfb pulseaudio pulseaudio-utils ffmpeg python3-venv fonts-noto-core fonts-noto-color-emoji \
-  fonts-dejavu-core ca-certificates
+  fonts-dejavu-core ca-certificates libatomic1     # libatomic1: Playwright's helper needs it on Arm (Ampere) servers
 
 say "Setting up the stream account and files…"
 id -u streamer >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/streamer --shell /usr/sbin/nologin streamer
