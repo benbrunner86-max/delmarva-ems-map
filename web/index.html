@@ -1120,12 +1120,18 @@ function showArea(which) {
 const EXTRA_SECS = 10, EXTRA_EVERY = 2;
 let extraIdx = -1, sinceExtra = 0;
 function extrasList() { return [...warnList, ...minorList, ...roadList]; }
+// weather and roads take turns, so a long list of marine and weather alerts can't crowd out the road closures
+let extraTurn = 0, wxXIdx = -1, roadXIdx = -1;
 function showExtra() {
-  const list = extrasList();
-  for (let tries = 0; tries < list.length; tries++) {
-    extraIdx = (extraIdx + 1) % list.length;
-    const x = list[extraIdx];
-    if ((x.kind === 'closure' || x.kind === 'work') ? showRoad(x) : showArea(x)) { sinceExtra = 0; return true; }
+  const wxs = [...warnList, ...minorList], roads = roadList;
+  for (let pass = 0; pass < 2; pass++) {
+    const useRoad = (extraTurn + pass) % 2 === 1;
+    const list = useRoad ? roads : wxs;
+    for (let tries = 0; tries < list.length; tries++) {
+      if (useRoad) roadXIdx = (roadXIdx + 1) % list.length; else wxXIdx = (wxXIdx + 1) % list.length;
+      const x = list[useRoad ? roadXIdx : wxXIdx];
+      if (useRoad ? showRoad(x) : showArea(x)) { extraTurn = useRoad ? 0 : 1; sinceExtra = 0; return true; }
+    }
   }
   return false;
 }
