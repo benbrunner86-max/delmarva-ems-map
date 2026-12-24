@@ -92,6 +92,42 @@ def _shore_grid() -> dict:
     return _SHORE_GRID
 
 
+# Bay Bridge conditions read from MDTA/CHART highway message signs near the bridge
+_BB_KINDS = [("closure", r"BRIDGE CLOSED|ALL LANES CLOSED|TRAFFIC HOLD|TRAFFIC (IS )?(BEING )?HELD|BRIDGE IS CLOSED"),
+             ("wind", r"WIND (WARNING|RESTRICTION)|HIGH WIND|NO HOUSE TRAILERS|NO EMPTY"),
+             ("twoway", r"2[- ]?WAY|TWO[- ]WAY|CONTRAFLOW"),
+             ("crash", r"CRASH|ACCIDENT|INCIDENT|DISABLED|COLLISION"),
+             ("lanes", r"LANE(S)? CLOSED|RIGHT LANE|LEFT LANE|ONE LANE|SINGLE LANE"),
+             ("delay", r"DELAY|CONGESTION|BACKUP|STOP AND GO|SLOW TRAFFIC")]
+
+
+def _bay_bridge_signs(rows) -> list[dict]:
+    import re
+    out, seen = [], set()
+    for row in rows or []:
+        a = row.get("attributes", row) if isinstance(row, dict) else {}
+        low = {str(k).lower(): v for k, v in a.items()}
+        text = low.get("msgplain") or " ".join(str(v) for k, v in low.items()
+                                               if isinstance(v, str) and ("message" in k or "text" in k))
+        text = _clean(str(text).replace("[nl]", " ").replace("[np]", " "))
+        up = text.upper()
+        try:
+            la, lo = float(low.get("lat") or low.get("latitude")), float(low.get("lon") or low.get("longitude"))
+            near = 38.80 <= la <= 39.20 and -76.70 <= lo <= -76.00
+        except (TypeError, ValueError):
+            near = False
+        names_bridge = re.search(r"BAY\s*BR(IDGE|DG|\.)?\b|\bBB\b|CHES(APEAKE)?\s*BAY\s*BR", up)
+        if not (names_bridge or (near and re.search(r"WIND (WARNING|RESTRICTION)|2[- ]?WAY|TWO[- ]WAY", up))):
+            continue
+        kind = next((k for k, pat in _BB_KINDS if re.search(pat, up)), None)
+        if not kind or up in seen:
+            continue                                     # travel times and routine signs are left out
+        seen.add(up)
+        out.append({"kind": kind, "text": text.title() if text.isupper() else text})
+    order = [k for k, _ in _BB_KINDS]
+    return sorted(out, key=lambda x: order.index(x["kind"]))
+
+
 def _center_on_delmarva(geom) -> bool:
     """True when the middle of a land zone's outline lies in one of the covered counties."""
     from .winds import on_delmarva
@@ -324,6 +360,9 @@ class Conditions:
                 for r in rows:
                     a = r.get("attributes", r)
                     county = str(a.get("county") or "").replace(" County", "")
+                    from .places import on_bay_bridge
+                    if on_bay_bridge(a.get("lat"), a.get("lon")):
+                        county = "Queen Anne's"
                     if county.lower() not in md or a.get("closed") or a.get("lat") is None:
                         continue
                     lanes = str(a.get("lanesStatus") or a.get("lanesClosed") or "")
@@ -493,6 +532,7 @@ class Conditions:
                                                   "text": text, "ends": None})
         self._sign_public = list(found.values())
         self._merge_public()
+        self.state["baybridge"] = _bay_bridge_signs(rows)
         return True
 
     def _merge_public(self):

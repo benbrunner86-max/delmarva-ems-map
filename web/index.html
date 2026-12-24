@@ -865,6 +865,9 @@ function drawCrawl(cond, sample) {
   } else {
     items = [...wx.map(wxItem), ...(cond.temps || []).map(t => `<span class="t">${esc(t.town)} <b>${esc(t.f)}°</b></span>`)];
   }
+  // Bay Bridge conditions (from the message signs at the bridge) lead the crawl while they last
+  const bb = cond.baybridge || [];
+  if (bb.length) items.unshift(...bb.map(x => `<span><b class="w" style="background:${x.kind === 'closure' ? '#c40000' : '#ffb000'};color:${x.kind === 'closure' ? '#fff' : '#1a1000'}">BAY BRIDGE</b> ${esc(x.text)}</span>`));
   if (sample) items.unshift('<span>Sample, not live</span>');
   if (!items.length) items = ['<span>No weather watches or warnings in effect</span>'];
   const crawl = document.getElementById('crawl');
@@ -933,7 +936,11 @@ function applyConditions(cond, sample) {
     }
   }
   drawTraffic(cond.speeds); if (cond.all_roads) { const keep = trafficLayer.getLayers(); trafficLayer.clearLayers(); drawAllRoadTraffic(true); keep.forEach(l => l.addTo(trafficLayer)); }
-  drawIce(cond.ice); drawAlerts(cond.alerts); drawCrawl(cond, sample); drawRoadwork(cond.roadwork);
+  drawIce(cond.ice); drawAlerts(cond.alerts); drawCrawl(cond, sample);
+  const bbs = cond.baybridge || [];      // Bay Bridge conditions join the road tour as one stop at the bridge
+  drawRoadwork([...(cond.roadwork || []), ...(bbs.length ? [{id:'baybridge:' + bbs.map(x => x.text).join('|'), bb:true,
+    kind: bbs.some(x => x.kind === 'closure') ? 'closure' : 'work', where:'Chesapeake Bay Bridge (US 50/301)',
+    detail: bbs.map(x => x.text).join(' · '), county:"Queen Anne's", lat:38.993, lon:-76.372}] : [])]);
   const had = wxList.length;
   wxList = (cond.alerts || []).filter(a => (a.shapes || []).length || (a.rings || []).length);
   warnList = wxList.filter(shownAlways);
@@ -1106,7 +1113,7 @@ function showRoad(r) {
   map.flyTo([r.lat, r.lon], 13, {duration:1.4});
   const closed = r.kind === 'closure';
   areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:300, className:'areaPop', offset:[0, -8]}).setLatLng([r.lat, r.lon])
-    .setContent(`<h3><span class="rwtag" style="background:${closed ? '#c40000' : '#ff8c1a'};color:${closed ? '#fff' : '#1a0d00'}">${closed ? 'Road closed' : 'Work zone'}</span></h3>
+    .setContent(`<h3><span class="rwtag" style="background:${closed ? '#c40000' : '#ff8c1a'};color:${closed ? '#fff' : '#1a0d00'}">${r.bb ? 'Bay Bridge' : closed ? 'Road closed' : 'Work zone'}</span></h3>
       <div class="where">${esc(r.where)}${r.county ? ` · ${esc(r.county.replace(' (DE)', ''))} County` : ''}</div>
       ${r.detail ? `<div class="det">${esc(r.detail)}</div>` : ''}`);
   setTimeout(() => showingArea === 'road' && areaPopup.openOn(map), 900);

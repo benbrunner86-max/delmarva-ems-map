@@ -109,6 +109,9 @@ class ChartFeed(_Poller):
             g = row.get("geometry") or {}
             low = {str(k).lower(): v for k, v in a.items()}
             county = str(low.get("county") or "")
+            from .places import on_bay_bridge
+            if on_bay_bridge(low.get("lat") or g.get("y"), low.get("lon") or g.get("x")):
+                county = "Queen Anne's"                 # Bay Bridge crashes count, whichever end CHART files them under
             if county.lower().replace(" county", "") not in self.counties and not _county(county):
                 continue
             etype = low.get("type")

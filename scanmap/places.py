@@ -180,6 +180,18 @@ def vocabulary(county: str | None = None) -> str:
 NEW_CASTLE_KEEP = {"newark": (39.684, -75.750, 3.5), "smyrna": (39.300, -75.605, 3.0)}   # lat, lon, miles
 
 
+# the Chesapeake Bay Bridge (US 50/301), Sandy Point to Kent Island: kept even though its west end is in Anne Arundel
+BAY_BRIDGE = (38.993, -76.372)
+
+
+def on_bay_bridge(lat, lon) -> bool:
+    try:
+        lat, lon = float(lat), float(lon)
+    except (TypeError, ValueError):
+        return False
+    return 38.975 <= lat <= 39.015 and -76.415 <= lon <= -76.335
+
+
 def in_coverage(county: str, town: str = "", lat: float | None = None, lon: float | None = None) -> bool:
     """False for a call in New Castle County that isn't in or near Newark or Smyrna."""
     t = (town or "").strip().lower()
