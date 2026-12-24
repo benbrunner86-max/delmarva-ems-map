@@ -156,7 +156,7 @@ class Conditions:
         await asyncio.gather(self._loop(self.speeds, 60), self._loop(self.temps, 600),
                              self._loop(self.alerts, 60), self._loop(self.signs, 60),
                              self._loop(self.ice, 600), self._loop(self.news_alerts, 300),
-                             self._loop(self.roadwork, 300))
+                             self._loop(self.roadwork, 300), self._loop(self.winds, 600))
 
     async def news_alerts(self) -> bool:
         return self.refresh_alerts()        # drops alerts that have gone 72 hours without a new report
@@ -240,6 +240,18 @@ class Conditions:
                 except Exception as e:
                     log.warning("slowdown clear failed: %s", e)
 
+    # --------------------------------------------------------------- winds
+    async def winds(self) -> bool:
+        """Winds and peak gusts of the last hour for the wind maps (see winds.py for the sources)."""
+        from .winds import Winds
+        if not hasattr(self, "_winds"):
+            self._winds = Winds()
+        w = await self._winds.read()
+        self.state["winds"] = w
+        log.info("winds: %d stations, strongest %s mph, top gust %s mph", len(w),
+                 max((x["mph"] for x in w), default="-"), max((x["gust"] or 0 for x in w), default="-"))
+        return True
+
     # --------------------------------------------------------------- temps
     async def temps(self) -> bool:
         """Current temperatures for the crawl, from the National Weather Service's airport weather
@@ -258,11 +270,6 @@ class Conditions:
                     fresh = ts and (datetime.now(timezone.utc) - datetime.fromisoformat(ts.replace("Z", "+00:00"))).total_seconds() < 3 * 3600
                     if v is not None and fresh:
                         out.append({"town": town, "county": county, "f": round(v * 9 / 5 + 32)})
-                    mph, gust = kmh(p.get("windSpeed")), kmh(p.get("windGust"))      # NWS gives km/h
-                    if fresh and mph is not None and st in STATION_LL:
-                        winds.append({"town": town, "station": st, "lat": STATION_LL[st][0], "lon": STATION_LL[st][1],
-                                      "mph": mph, "gust": gust, "dir": (p.get("windDirection") or {}).get("value"),
-                                      "time": ts})
                 except Exception as e:
                     log.debug("station %s: %s", st, e)
         if len(out) < 4:                                   # most stations quiet: try Open-Meteo
@@ -281,7 +288,6 @@ class Conditions:
                 log.warning("temperatures backup failed: %s", e)
         if out:
             self.state["temps"] = out
-        self.state["winds"] = winds
         return bool(out)
 
     # ------------------------------------------------------ road closures and work zones

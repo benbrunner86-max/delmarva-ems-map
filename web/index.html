@@ -785,12 +785,12 @@ function drawWind(kind) {
     const v = gust ? w.gust : w.mph;
     const arrow = w.dir == null || !w.mph ? '' :
       `<svg class="warr" viewBox="0 0 20 20" style="transform:rotate(${(w.dir + 180) % 360}deg)"><path d="M10 1 L16 12 L11 10 L11 19 L9 19 L9 10 L4 12 Z" fill="currentColor"/></svg>`;
-    const html = `<div class="wind" style="color:${v == null ? '#9fb6cc' : windColor(v)}"><div class="wr">${arrow}<b>${v == null ? '–' : v}</b></div><span>${gust ? (v == null ? 'no gusts' : 'mph gust') : 'mph ' + compass(w.dir)}</span><em>${esc(w.town)}</em></div>`;
+    const html = `<div class="wind" style="color:${v == null ? '#9fb6cc' : windColor(v)}"><div class="wr">${arrow}<b>${v == null ? '–' : v}</b></div><span>${gust ? (v == null ? 'no gusts' : 'mph peak') : 'mph ' + compass(w.dir)}</span><em>${esc(w.town)}</em></div>`;
     L.marker([w.lat, w.lon], {icon:L.divIcon({html, className:'windIcon', iconSize:[0, 0]}), pane:'windPane', interactive:false}).addTo(windLayer);
   }
   const box = document.getElementById('windBox');
   const t = winds.map(w => w.time).filter(Boolean).sort().pop();
-  box.innerHTML = `<b>${gust ? 'Wind gusts' : 'Reported wind speeds'}</b><span>mph · NWS weather stations${t ? ' · as of ' + new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York'}) : ''}</span>`;
+  box.innerHTML = `<b>${gust ? 'Peak wind gusts, last hour' : 'Reported wind speeds'}</b><span>mph · NWS airport &amp; weather stations, NOAA tide stations${t ? ' · as of ' + new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York'}) : ''}</span>`;
   box.classList.add('show');
   document.getElementById('rotateInfo').textContent = gust ? 'Wind gusts' : 'Wind speeds';
 }
