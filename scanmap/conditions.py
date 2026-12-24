@@ -346,6 +346,7 @@ class Conditions:
                 log.warning("DelDOT advisories failed: %s", e)
         out.sort(key=lambda x: (x["kind"] != "closure", x["county"], x["where"]))
         self.state["roadwork"] = out
+        log.info("roadwork: %d closures, %d work zones", sum(r["kind"] == "closure" for r in out), sum(r["kind"] == "work" for r in out))
         return True
 
     # -------------------------------------------------------------- alerts
