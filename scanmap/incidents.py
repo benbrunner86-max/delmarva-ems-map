@@ -218,11 +218,11 @@ class IncidentBoard:
         self._save()
         await self._notify(self.last_24h(), focus=focus)
 
-    def _cleared(self, inc_id: str):
+    def _cleared(self, inc_id: str, status: str = "Cleared"):
         rec = self.history.get(inc_id)
         if rec and not rec.get("cleared_at"):
             rec["cleared_at"] = time.time()
-            rec["status"] = "Cleared"
+            rec["status"] = status
 
     def _save(self):
         try:
@@ -345,6 +345,7 @@ class IncidentBoard:
         return True
 
     async def add(self, inc: Incident, transcript: str):
+        now_ts = time.time()
         inc.nature, inc.details = spell_out(inc.nature), spell_out(inc.details)
         if inc.category in ("other", "") and is_safety_notice(inc.nature, inc.details):
             inc.category = "safety"
@@ -374,9 +375,34 @@ class IncidentBoard:
             log.info("Duplicate folded into %s: %s", dup.id, inc.nature)
             await self.on_change(self.snapshot(), focus=None)
             return
-        # the same incident already came and went in the last hour (a feed listing it again): skip
-        if any(r.get("cleared_at") and same_event(r, inc) for r in self.history.values()):
-            log.info("Duplicate of a cleared call skipped: %s", inc.nature)
+        # a call that was cleared or went inactive: a report made AFTER it closed reopens it (keeping its
+        # original start time); a feed simply listing the old item again is skipped
+        for r in self.history.values():
+            closed = r.get("cleared_at")
+            if not closed or now_ts - closed > 3 * 3600:
+                continue
+            if not same_event(dict(r, first_called=inc.first_called), inc):
+                continue
+            relisted = (inc.chart_key and inc.chart_key in ([r.get("chart_key")] + list(r.get("extra_keys") or [])))
+            if relisted or inc.first_called <= closed:
+                log.info("Duplicate of a cleared call skipped: %s", inc.nature)
+                return
+            back = _restore(r)
+            back.phase, back.clear_at, back.last_heard = "active", None, now_ts
+            if inc.chart_key and inc.chart_key != back.chart_key:
+                back.extra_keys.append(inc.chart_key)
+            if inc.alarm and inc.alarm > (back.alarm or 0):
+                back.alarm = inc.alarm
+            if inc.traffic_impact:
+                back.traffic_impact, back.traffic_note = True, inc.traffic_note
+            back.reports.append({"source": inc.source, "author": inc.source, "official": True, "url": "",
+                                 "text": ("Reopened: " + inc.nature + (": " + inc.details if inc.details else ""))[:140],
+                                 "time": local_time(inc.first_called)})
+            r.pop("cleared_at", None)
+            r.pop("cleared_local", None)
+            self.items[back.id] = back
+            log.info("Reopened %s (%s): new report after it closed", back.id, back.nature)
+            await self.on_change(self.snapshot(), focus=back.id)
             return
         inc.transcripts.append(transcript)
         self.items[inc.id] = inc
@@ -414,20 +440,23 @@ class IncidentBoard:
 
     async def sweeper(self):
         """Removes incidents whose clear time has passed, and stale ones."""
-        stale = self.cfg.get("stale_after_minutes", 90) * 60
+        # a call with no new report for 45 minutes loses its Active label (shown as Inactive), unless a feed
+        # still lists it as open (road feeds and power outages clear when their feed says so)
+        stale = self.cfg.get("inactive_after_minutes", 45) * 60
         while True:
             now, changed = time.time(), False
             for inc in list(self.items.values()):
                 # road-feed pins (CHART, TomTom, speed sensors) clear when their feed says so (12 h at most)
                 limit = 4 * 86400 if inc.source == "Power" else \
                     12 * 3600 if inc.source in ("CHART", "TomTom", "HERE", "Speeds") else stale
-                if (inc.clear_at and now >= inc.clear_at) or (inc.phase == "active" and now - inc.last_heard > limit):
+                went_quiet = inc.phase == "active" and now - inc.last_heard > limit
+                if (inc.clear_at and now >= inc.clear_at) or went_quiet:
                     del self.items[inc.id]
                     if getattr(inc, "forget", False):
                         self.history.pop(inc.id, None)          # unconfirmed slowdown: not kept in the list
                         self._save()
                     else:
-                        self._cleared(inc.id)
+                        self._cleared(inc.id, "Inactive" if went_quiet and not (inc.clear_at and now >= inc.clear_at) else "Cleared")
                     changed = True
             tick = getattr(self, "_tick", 0) + 1
             self._tick = tick

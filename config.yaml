@@ -168,7 +168,8 @@ map:
   clear_after_traffic_impact: 180
   # EMS often never says "under control" on the air. Incidents with no new radio
   # traffic for this long are cleared automatically so the map doesn't fill up.
-  stale_after_minutes: 90
+  stale_after_minutes: 90     # (no longer used; see inactive_after_minutes)
+  inactive_after_minutes: 45  # no new report for this long: the call loses its Active label
 
 server:
   host: 0.0.0.0              # 0.0.0.0 = viewable from other devices on your Wi-Fi
