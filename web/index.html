@@ -156,6 +156,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 .wind b{font:800 23px/1 Outfit,sans-serif}
 .wind span{display:block;font:700 10.5px/1.15 Outfit,sans-serif}
 .wind em{display:block;font:600 10.5px/1.15 Inter,sans-serif;font-style:normal;color:#e8f1fa}
+.wind.bare{background:none;border:0;padding:0;text-shadow:0 0 3px #000,0 0 6px #000,0 1px 2px #000}
 #windBox{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:900;background:#0b1726e6;border:1px solid var(--line);border-radius:10px;padding:8px 16px;text-align:center;display:none;pointer-events:none}
 #windBox.show{display:block}
 #windBox b{display:block;font:800 20px/1.2 Outfit,sans-serif;color:#fff}
@@ -781,12 +782,11 @@ const compass = d => d == null ? '' : ['N','NE','E','SE','S','SW','W','NW'][Math
 function drawWind(kind) {
   windLayer.clearLayers();
   const gust = kind === 'gust';
-  for (const w of winds) {
+  for (const w of winds) {             // just the number and the station's name, right on the map
     const v = gust ? w.gust : w.mph;
-    const arrow = w.dir == null || !w.mph ? '' :
-      `<svg class="warr" viewBox="0 0 20 20" style="transform:rotate(${(w.dir + 180) % 360}deg)"><path d="M10 1 L16 12 L11 10 L11 19 L9 19 L9 10 L4 12 Z" fill="currentColor"/></svg>`;
-    const html = `<div class="wind" style="color:${v == null ? '#9fb6cc' : windColor(v)}"><div class="wr">${arrow}<b>${v == null ? '–' : v}</b></div><span>${gust ? (v == null ? 'no gusts' : 'mph peak') : 'mph ' + compass(w.dir)}</span><em>${esc(w.town)}</em></div>`;
-    L.marker([w.lat, w.lon], {icon:L.divIcon({html, className:'windIcon', iconSize:[0, 0]}), pane:'windPane', interactive:false}).addTo(windLayer);
+    if (v == null) continue;
+    L.marker([w.lat, w.lon], {icon:L.divIcon({html:`<div class="wind bare" style="color:${windColor(v)}"><b>${v}</b><em>${esc(w.town)}</em></div>`,
+      className:'windIcon', iconSize:[0, 0]}), pane:'windPane', interactive:false}).addTo(windLayer);
   }
   const box = document.getElementById('windBox');
   const t = winds.map(w => w.time).filter(Boolean).sort().pop();
