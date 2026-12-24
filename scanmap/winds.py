@@ -28,6 +28,7 @@ NWS_HEADERS = {"User-Agent": "DelmarvaEMSMap/1.0 (private incident dashboard)", 
 COOPS = ["8557380", "8570283", "8571892", "8571421", "8632200", "8631044", "8573364", "8573927",
          "8551762", "8551910", "8555889", "8537121", "8570280", "8635750", "8577330"]
 MS_TO_MPH, KMH_TO_MPH = 2.23694, 0.621371
+SPACING_KM = 10
 
 
 def _counties():
@@ -103,9 +104,15 @@ class Winds:
                 if not nxt or not j.get("features"):
                     break
                 url = nxt
-        if out:
-            self.stations, self.found_at = out, time.time()
-            log.info("wind stations: %d NWS stations on Delmarva", len(out))
+        # keep the map readable: airports (K...) first, then others, at least ~10 km apart
+        out.sort(key=lambda s: (not str(s["id"]).startswith("K"), s["id"]))
+        thin = []
+        for s in out:
+            if not any(math.hypot((k["lat"] - s["lat"]) * 111, (k["lon"] - s["lon"]) * 87) < SPACING_KM for k in thin):
+                thin.append(s)
+        if thin:
+            self.stations, self.found_at = thin, time.time()
+            log.info("wind stations: %d NWS stations on Delmarva, %d used (about %d km apart)", len(out), len(thin), SPACING_KM)
 
     async def _nws(self, c, s) -> dict | None:
         r = await c.get(f"https://api.weather.gov/stations/{s['id']}/observations", params={"limit": 8})
@@ -169,10 +176,10 @@ class Winds:
                         out.append(w)
                 except Exception as e:
                     log.debug("wind coops %s: %s", sid, e)
-        # two stations within ~3 km: keep the one with a gust reading (or the stronger wind)
+        # two stations within ~6 km: keep the one with a gust reading (or the stronger wind)
         out.sort(key=lambda w: (w["gust"] is None, -(w["gust"] or w["mph"])))
         kept = []
         for w in out:
-            if not any(math.hypot((k["lat"] - w["lat"]) * 111, (k["lon"] - w["lon"]) * 87) < 3 for k in kept):
+            if not any(math.hypot((k["lat"] - w["lat"]) * 111, (k["lon"] - w["lon"]) * 87) < 6 for k in kept):
                 kept.append(w)
         return kept
