@@ -264,7 +264,6 @@ class IncidentBoard:
         inc = self.items.get(inc_id)
         if not inc:
             return
-        inc.last_heard = time.time()
         if rep.source == "CHART":
             if rep.key and rep.key != inc.chart_key and rep.key not in inc.extra_keys:
                 if inc.chart_key:
@@ -282,6 +281,9 @@ class IncidentBoard:
                  "time": local_time(rep.posted_at)}
         if not any(e["text"] == entry["text"] for e in inc.reports):
             inc.reports.append(entry)
+            inc.last_heard = time.time()        # only a new report restarts the 45-minute clock
+        elif rep.source == "CHART":
+            inc.last_heard = time.time()        # CHART still listing the incident means it is still there
         await self.on_change(self.snapshot(), focus=None)
 
     def similar(self, county: str, town: str, category: str, ts: float, window: float = 1800):
@@ -356,6 +358,9 @@ class IncidentBoard:
             return
         dup = next((i for i in self.items.values() if i.id != inc.id and same_event(i, inc)), None)
         if dup:                                          # same incident from another report: fold it in
+            # a feed listing the same item again (same key, or a report already in the updates) is not news:
+            # it must not keep the call Active forever
+            relisted = bool(inc.chart_key) and inc.chart_key in ([dup.chart_key] + list(dup.extra_keys))
             if inc.chart_key and inc.chart_key != dup.chart_key and inc.chart_key not in dup.extra_keys:
                 if dup.chart_key:
                     dup.extra_keys.append(inc.chart_key)
@@ -367,11 +372,15 @@ class IncidentBoard:
                 if not getattr(dup, k) and getattr(inc, k):
                     setattr(dup, k, getattr(inc, k))
             dup.first_called = min(dup.first_called, inc.first_called)
-            dup.last_heard = time.time()
             entry = {"source": inc.source, "author": inc.source, "text": (inc.nature + (": " + inc.details if inc.details else ""))[:140],
                      "url": "", "official": True, "time": local_time(inc.first_called)}
-            if not any(e.get("text") == entry["text"] for e in dup.reports):
+            seen_before = any(e.get("text") == entry["text"] for e in dup.reports)
+            if not seen_before:
                 dup.reports.append(entry)
+            if not relisted and not seen_before:
+                dup.last_heard = time.time()             # real news about the call: the 45-minute clock restarts
+            else:
+                return
             log.info("Duplicate folded into %s: %s", dup.id, inc.nature)
             await self.on_change(self.snapshot(), focus=None)
             return
