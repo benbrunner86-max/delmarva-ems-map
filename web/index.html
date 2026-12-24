@@ -488,7 +488,7 @@ const WX_COLORS = {
   'Severe Thunderstorm Warning':'#ffa500', 'Severe Thunderstorm Watch':'#db7093',
   'Flash Flood Warning':'#8b0000', 'Flash Flood Emergency':'#8b0000', 'Flash Flood Watch':'#2e8b57',
   'Flood Warning':'#00ff00', 'Flood Watch':'#2e8b57',
-  'Coastal Flood Warning':'#228b22', 'Coastal Flood Watch':'#66cdaa',
+  'Coastal Flood Warning':'#00e6c3',   // teal-green: the official forest green blends into radar rain 'Coastal Flood Watch':'#66cdaa',
   'Storm Surge Warning':'#b524f7', 'Storm Surge Watch':'#db7ff7',
   'Hurricane Warning':'#dc143c', 'Hurricane Watch':'#ff00ff',
   'Tropical Storm Warning':'#b22222', 'Tropical Storm Watch':'#f08080',
@@ -529,6 +529,11 @@ function drawAlertShapes(a, layer) {
     const style = {pane:'alertPane', color:c, weight:a.kind === 'warning' ? 2.5 : adv ? 1.5 : 2, fillColor:c,
                    opacity:adv ? .75 : 1, fillOpacity:a.kind === 'warning' ? .22 : adv ? .06 : .12,
                    dashArray:a.kind === 'watch' ? '6 4' : adv ? '2 5' : null};
+    if (a.event === 'Coastal Flood Warning') {   // dark edge under the line so it reads over radar greens
+      const halo = {pane:'alertPane', color:'#062019', weight:6, opacity:.8, fill:false};
+      for (const g of a.shapes || []) L.geoJSON(g, {style:() => halo, interactive:false}).addTo(layer);
+      for (const rings of a.rings || []) L.polygon(rings, {...halo, interactive:false}).addTo(layer);
+    }
     for (const g of a.shapes || []) L.geoJSON(g, {style:() => style, interactive:false}).addTo(layer);
     for (const rings of a.rings || []) L.polygon(rings, {...style, interactive:false}).addTo(layer);
 }
