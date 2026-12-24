@@ -35,9 +35,9 @@ fi
 oci limits quota list --compartment-id "$T" --all --query "data[?name=='free-only'].statements | [0]" --output table 2>/dev/null || true
 
 echo "==> Budget"
-BID=$(oci budgets budget list --compartment-id "$T" --all --query "data[?\"display-name\"=='free-guard'].id | [0]" --raw-output 2>/dev/null || true)
-if [[ -z "$BID" || "$BID" == "null" ]]; then
-  BID=$(oci budgets budget create --compartment-id "$T" --amount 1 --reset-period MONTHLY \
+BID=$(oci budgets budget budget list --compartment-id "$T" --all --query "data[?\"display-name\"=='free-guard'].id | [0]" --raw-output 2>/dev/null || true)
+if [[ "$BID" != ocid1.* ]]; then
+  BID=$(oci budgets budget budget create --compartment-id "$T" --amount 1 --reset-period MONTHLY \
           --target-type COMPARTMENT --targets "[\"$T\"]" --display-name free-guard \
           --description "Alert on any charge: this account should stay on Always Free" \
           --query 'data.id' --raw-output)
@@ -46,12 +46,13 @@ else
   echo "   budget free-guard already there"
 fi
 
-have=$(oci budgets alert-rule list --budget-id "$BID" --all --query 'length(data)' --raw-output 2>/dev/null || echo 0)
+have=$(oci budgets budget alert-rule list --budget-id "$BID" --all --query 'length(data)' --raw-output 2>/dev/null || echo 0)
+[[ "$have" =~ ^[0-9]+$ ]] || have=0
 if [[ "$have" == "0" ]]; then
-  oci budgets alert-rule create --budget-id "$BID" --type ACTUAL --threshold 1 --threshold-type PERCENTAGE \
+  oci budgets budget alert-rule create --budget-id "$BID" --type ACTUAL --threshold 1 --threshold-type PERCENTAGE \
     --recipients "$EMAIL" --display-name any-charge \
     --message "Oracle Cloud has started charging this account. Delmarva Incidents Now should cost \$0 - check Billing > Cost Analysis." >/dev/null
-  oci budgets alert-rule create --budget-id "$BID" --type FORECAST --threshold 100 --threshold-type PERCENTAGE \
+  oci budgets budget alert-rule create --budget-id "$BID" --type FORECAST --threshold 100 --threshold-type PERCENTAGE \
     --recipients "$EMAIL" --display-name forecast-1-dollar \
     --message "Oracle Cloud forecasts \$1 or more this month. Check Billing > Cost Analysis." >/dev/null
   echo "   alerts to $EMAIL: any actual charge, and a forecast of \$1"
