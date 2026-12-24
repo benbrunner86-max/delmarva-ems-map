@@ -29,6 +29,10 @@ COOPS = ["8557380", "8570283", "8571892", "8571421", "8632200", "8631044", "8573
          "8551762", "8551910", "8555889", "8537121", "8570280", "8635750", "8577330"]
 MS_TO_MPH, KMH_TO_MPH = 2.23694, 0.621371
 SPACING_KM = 10
+# airports are named for the town they serve, not the nearest crossroads (KSBY sits by Parsonsburg)
+AIRPORT_TOWN = {"KSBY": "Salisbury", "KESN": "Easton", "KDOV": "Dover AFB", "KGED": "Georgetown",
+                "KOXB": "Ocean City", "KCGE": "Cambridge", "KW29": "Stevensville", "KWAL": "Wallops Island",
+                "KMFV": "Melfa", "K33N": "Cheswold", "KEVY": "Middletown"}
 
 
 def _counties():
@@ -128,7 +132,7 @@ class Winds:
             return None
         gusts = [(o.get("windGust") or {}).get("value") for o in obs if _age_s(o.get("timestamp") or "") < 3600]
         gusts = [g for g in gusts if g is not None]
-        return {"town": _near_town(s["lat"], s["lon"], s["name"]), "station": s["id"], "src": "NWS",
+        return {"town": AIRPORT_TOWN.get(s["id"]) or _near_town(s["lat"], s["lon"], s["name"]), "station": s["id"], "src": "NWS",
                 "lat": s["lat"], "lon": s["lon"], "mph": round(spd * KMH_TO_MPH),
                 "gust": round(max(gusts) * KMH_TO_MPH) if gusts else None,
                 "dir": (now.get("windDirection") or {}).get("value"), "time": now.get("timestamp")}
