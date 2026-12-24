@@ -1015,7 +1015,10 @@ function apply(snapshot, newFocus) {
   const cutoff = Date.now() / 1000 - 24 * 3600;     // calls of the last 24 hours, newest first
   incidents = snapshot.filter(i => i.phase !== 'cleared' || (i.cleared_at || 0) >= cutoff || (i.first_called || 0) >= cutoff)
                       .sort((a, b) => (b.first_called || 0) - (a.first_called || 0));
-  if (newFocus && incidents.some(i => i.id === newFocus)) return focus(newFocus, true);   // new call: zoom right away
+  if (newFocus && incidents.some(i => i.id === newFocus)) {                              // new call: zoom right away
+    toneFor(incidents.find(i => i.id === newFocus));
+    return focus(newFocus, true);
+  }
   if (!incidents.length) return hadFocus ? overview() : (render(), schedule());
   if (!incidents.some(i => i.id === focusId)) return focus(incidents[0].id, true);       // focused call cleared
   render();
@@ -1072,6 +1075,48 @@ setInterval(() => {
 
 const STREAM_VIEW = location.pathname.includes('/public/');
 // ---------- background music: shuffled, looping piano playlist (credits shown while playing) ----------
+// ---------- scanner alert tone for new fires and crashes ----------
+// A two-tone pager "tone-out" like the ones fire dispatchers send, made right here in the page
+// (no recording). It plays once per new fire or confirmed crash: not for medical calls, not for
+// "possible crash" slowdowns, and not for calls restored after a reconnect.
+const toned = new Set();
+let toneCtx = null;
+function toneFor(i) {
+  if (!i || toned.has(i.id)) return;
+  toned.add(i.id);
+  const isFire = i.category === 'fire';
+  const isCrash = i.category === 'crash' && !/slowdown|possible crash/i.test(i.nature || '');
+  if (!isFire && !isCrash) return;
+  if (Date.now() / 1000 - (i.first_called || 0) > 15 * 60) return;      // old call, not a new alarm
+  if (!STREAM_VIEW && !music.on) return;                                 // regular page: only with sound on
+  try {
+    toneCtx = toneCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (toneCtx.state === 'suspended') toneCtx.resume();
+    const t0 = toneCtx.currentTime + 0.05, out = toneCtx.createGain();
+    out.gain.value = 0.35;
+    out.connect(toneCtx.destination);
+    // fire: long two-tone page; crash: same tones, shorter
+    const [a, b] = isFire ? [[853.2, 1.0], [960.0, 3.0]] : [[853.2, 0.6], [960.0, 1.4]];
+    const seg = (freq, start, len) => {
+      const o = toneCtx.createOscillator(), g = toneCtx.createGain();
+      o.type = 'sine'; o.frequency.value = freq;
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(1, start + 0.02);
+      g.gain.setValueAtTime(1, start + len - 0.03);
+      g.gain.linearRampToValueAtTime(0, start + len);
+      o.connect(g); g.connect(out); o.start(start); o.stop(start + len + 0.05);
+    };
+    seg(a[0], t0, a[1]);
+    seg(b[0], t0 + a[1], b[1]);
+    const total = (a[1] + b[1]) * 1000 + 300;                            // music steps back while it sounds
+    if (music.on && !music.audio.paused) {
+      const v = music.audio.volume; music.audio.volume = 0.06;
+      setTimeout(() => { music.audio.volume = v; }, total);
+    }
+  } catch (e) {}
+}
+document.addEventListener('click', () => toneCtx && toneCtx.state === 'suspended' && toneCtx.resume());
+
 const music = {list:[], order:[], n:0, audio:new Audio(), on:false};
 music.audio.volume = 0.3;
 music.audio.preload = 'auto';
