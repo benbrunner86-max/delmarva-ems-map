@@ -764,6 +764,9 @@ function radarShow() {                    // every 5 minutes: the whole peninsul
 }
 function radarStop() {                    // back to the faint loop (a new call can also end the show early)
   if (!radarMode) return false;
+  // a wind run cut short by a new call comes back in 3 minutes instead of waiting the full 15
+  if (radarMode === 'wind' && !radarStop.windDone && typeof WIND_EVERY !== 'undefined') windLast = Date.now() - WIND_EVERY + 3 * 60e3;
+  radarStop.windDone = false;
   radarMode = false; clearTimeout(radarEndTimer);
   mapEl.classList.remove('radar-show');
   if (typeof windClear === 'function') windClear();
@@ -846,7 +849,7 @@ function windShow() {
   mapEl.classList.add('wind-show');
   setTimeout(() => radarMode === 'wind' && drawWind('speed'), 1700);       // once the zoom-out has landed
   document.getElementById('rotateInfo').textContent = 'Wind speeds';
-  radarEndTimer = setTimeout(() => { drawWind('gust'); radarEndTimer = setTimeout(radarDone, WIND_SECS); }, WIND_SECS);
+  radarEndTimer = setTimeout(() => { drawWind('gust'); radarEndTimer = setTimeout(() => { radarStop.windDone = true; radarDone(); }, WIND_SECS); }, WIND_SECS);
 }
 function windClear() { windLayer.clearLayers(); document.getElementById('windBox')?.classList.remove('show'); map.getPane('shieldPane').style.display = ''; mapEl.classList.remove('wind-show'); }
 setInterval(() => { if (!radarMode && windy() && Date.now() - windLast >= WIND_EVERY && Date.now() - radarLast > 20e3) windShow(); }, 5000);
