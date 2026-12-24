@@ -988,16 +988,22 @@ function pinClass(i, focus) {
     + (i.phase === 'cleared' ? ' cleared' : '') + (focus ? ' focus' : '');
 }
 // fires: street name; crashes: cross streets + nearby landmark; medical: town only
+// where the call is: the road (with the hundred block, never a house number) and the cross streets
+const roadLine = i => i.road ? `${i.block ? i.block + ' of ' : ''}${i.road}` : '';
 function locLine(i) {
-  if (i.category === 'fire' && i.street_name) return `<div class="loc">${esc(i.street_name)}</div>`;
-  if (i.source === 'CHART' && i.cross_streets) return `<div class="loc">${esc(i.cross_streets)}</div>`;
-  if (i.category === 'crash' && (i.cross_streets || i.landmark))
-    return `<div class="loc">${esc(i.cross_streets || '')}${i.landmark ? `<span>${esc(i.landmark)}</span>` : ''}</div>`;
-  return '';
+  if (i.category === 'power') return '';
+  const main = ((i.source === 'CHART' || i.category === 'crash') && i.cross_streets) ? i.cross_streets : roadLine(i);
+  const lowMain = (main || '').toLowerCase();
+  const sub = [i.between && !lowMain.includes(' at ') && !lowMain.includes('between') ? cap(i.between) : '',
+               i.category === 'crash' ? i.landmark : ''].filter(Boolean);
+  if (!main && !sub.length) return '';
+  return `<div class="loc">${esc(main || '')}${sub.map(x => `<span>${esc(x)}</span>`).join('')}</div>`;
 }
+const cap = t => t ? t[0].toUpperCase() + t.slice(1) : t;
 const listLoc = i => [i.business, listLoc2(i)].filter(Boolean).join(' · ');
-const listLoc2 = i => i.category === 'fire' ? i.street_name : i.category === 'crash' ? (i.cross_streets || i.landmark)
-  : i.category === 'power' ? (i.details || '').split(' · ')[0].replace('customers without power', 'out') : '';
+const listLoc2 = i => i.category === 'power' ? (i.details || '').split(' · ')[0].replace('customers without power', 'out')
+  : ((i.source === 'CHART' || i.category === 'crash') && i.cross_streets) ? i.cross_streets
+  : [roadLine(i), i.between].filter(Boolean).join(' ') || i.landmark || '';
 function alsoHtml(i) {
   const r = (i.reports || []).slice(-2).reverse();   // newest two, newest first
   if (!r.length) return '';
@@ -1530,7 +1536,7 @@ function demoAdd() {
   const it = {id:'demo' + (++demoSeq), county:s[0], town:s[1], lat:s[2] + (Math.random()-.5)*.01, lon:s[3] + (Math.random()-.5)*.01,
     nature:s[4], category:s[5], details:s[6], traffic_impact:s[7], traffic_note:s[7] ? s[6] : '', precision:'street',
     alarm: s[5] === 'fire' ? 1 : null,
-    street_name: s[8] || '', cross_streets: s[9] || '', landmark: s[10] || '', business: s[11] || '',
+    street_name: s[8] || '', road: s[8] || '', block: s[8] ? '200 block' : '', between: s[8] ? 'between Main Street and Dover Street' : '', cross_streets: s[9] || '', landmark: s[10] || '', business: s[11] || '',
     source: s[1] === 'Ridgely' ? 'CHART' : 'radio', reports: [],
     first_called:t / 1000, first_called_local:fmt(t), phase:'active', clear_at:null};
   demoItems.push(it);

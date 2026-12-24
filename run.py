@@ -27,6 +27,46 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 log = logging.getLogger("scanmap")
 
 
+async def road_details(board):
+    """Fills in each call's road and cross streets ("between A and B") from OpenStreetMap road data,
+    for calls whose pin sits on an actual street (not town-center or ZIP-area pins)."""
+    import re as _re
+    from scanmap.incidents import street_name
+    from scanmap.streets import Streets
+    streets = Streets()
+    exact = ("CHART", "TomTom", "HERE", "Speeds")
+    tries: dict[str, int] = {}
+    while True:
+        changed = False
+        for inc in list(board.items.values()):
+            if inc.geo_tried:
+                continue
+            if inc.source == "Power" or (inc.precision != "street" and inc.source not in exact):
+                inc.geo_tried = True
+                continue
+            hint = street_name(inc.street) or _re.split(r"\s+(?:at|near|past|between|&)\s+|,", inc.cross_streets or "",
+                                                       flags=_re.I)[0]
+            try:
+                d = await streets.describe(inc.lat, inc.lon, hint)
+            except Exception as e:
+                log.warning("road details failed for %s: %s", inc.id, e)
+                d = None
+            if d is None:                                   # servers busy: try again on a later pass (3 tries)
+                tries[inc.id] = tries.get(inc.id, 0) + 1
+                inc.geo_tried = tries[inc.id] >= 3
+                continue
+            inc.geo_tried = True
+            if d.get("road") and not street_name(inc.street):
+                inc.road = d["road"]
+            if d.get("between"):
+                inc.between = d["between"]
+            changed = changed or bool(d)
+            log.info("  road for %s: %s %s", inc.nature, inc.road or street_name(inc.street), inc.between)
+        if changed:
+            await board.on_change(board.snapshot(), focus=None)
+        await asyncio.sleep(15)
+
+
 async def main(demo: bool):
     cfg = yaml.safe_load(Path(os.environ.get("CONFIG_FILE") or Path(__file__).with_name("config.yaml")).read_text())
     map_cfg = dict(cfg.get("map", {}))
@@ -63,6 +103,8 @@ async def main(demo: bool):
     sources = build_sources(cfg, demo)
     tasks = [asyncio.create_task(s.run(queue)) for s in sources]
     tasks.append(asyncio.create_task(board.sweeper()))
+    if not demo:
+        tasks.append(asyncio.create_task(road_details(board)))
     conditions = Conditions(cfg.get("conditions", {}), server.publish_conditions, extractor)
     if not demo:
         conditions.on_slowdown = lambda ev, cleared: handle_slowdown(ev, cleared, board)

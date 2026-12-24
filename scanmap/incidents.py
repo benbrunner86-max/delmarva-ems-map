@@ -45,6 +45,20 @@ def street_name(street: str) -> str:
     return s.strip(" ,").title() if s.strip() else ""
 
 
+def hundred_block(street: str) -> str:
+    """'612 Race Street' or '600 block of Race St' -> '600 block' ('1-99 block' below 100). Never the house number."""
+    m = re.match(r"^\s*(\d{1,6})[a-z]?\s+(block\s+of\s+)?(.*)$", street or "", flags=re.I)
+    if not m:
+        return ""
+    rest = [w for w in re.findall(r"[a-z]+", m.group(3).lower())
+            if w not in ("north", "south", "east", "west", "northbound", "southbound", "eastbound", "westbound",
+                         "nb", "sb", "eb", "wb", "at", "and", "near", "by", "mile", "marker", "exit")]
+    if not rest or re.match(r"^\s*(&|and|at|@|/)", m.group(3), flags=re.I):
+        return ""                                  # a route number ("301 northbound", "50 at 13"), not an address
+    n = int(m.group(1)) // 100 * 100
+    return f"{n} block" if n else "1-99 block"
+
+
 def local_time(ts: float) -> str:
     return datetime.fromtimestamp(ts, EASTERN).strftime("%I:%M %p").lstrip("0")
 
@@ -77,6 +91,9 @@ class Incident:
     traffic_note: str = ""
     clear_at: float | None = None
     transcripts: list = field(default_factory=list)
+    road: str = ""                   # the road the call is on (from map data, or the dispatcher's street)
+    between: str = ""                # "between A and B" / "at A" / "near A"
+    geo_tried: bool = False          # road lookup done
 
     def label(self) -> str:
         if self.phase == "traffic":
@@ -106,6 +123,9 @@ class Incident:
             "cross_streets": self.cross_streets if (self.category == "crash" or self.source == "CHART") else "",
             "landmark": self.landmark if self.category == "crash" else "",
             "match_street": (self.street or "").lower(),          # for spotting duplicates; not shown
+            # every call: the road, the hundred block (never the house number) and the cross streets
+            "road": self.road or street_name(self.street), "block": hundred_block(self.street),
+            "between": self.between,
         }
 
 
@@ -153,7 +173,8 @@ def _restore(rec: dict) -> Incident:
                    chart_key=rec.get("chart_key", ""), reports=list(rec.get("reports") or []),
                    forget=bool(rec.get("forget")), extra_keys=list(rec.get("extra_keys") or []),
                    alarm=rec.get("alarm"), traffic_impact=bool(rec.get("traffic_impact")),
-                   traffic_note=rec.get("traffic_note", ""), clear_at=rec.get("clear_at"))
+                   traffic_note=rec.get("traffic_note", ""), clear_at=rec.get("clear_at"),
+                   road=rec.get("road", ""), between=rec.get("between", ""), geo_tried=bool(rec.get("between")))
     if inc.phase not in ("active", "under_control", "traffic"):
         inc.phase = "active"
     # one-time fix for calls kept "fresh" by feeds re-listing them: a call with no updates at all counts
