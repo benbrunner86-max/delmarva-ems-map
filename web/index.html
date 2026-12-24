@@ -1311,16 +1311,24 @@ function schedule() {
   rotateTimer = setTimeout(step, secs * 1000);
 }
 
+const everShown = new Set();               // calls this page has had on the board (a brand-new call flashes only once)
 function apply(snapshot, newFocus) {
   const hadFocus = focusId;
+  const wasShown = id => everShown.has(id);
   const cutoff = Date.now() / 1000 - 24 * 3600;     // calls of the last 24 hours, newest first
   incidents = snapshot.filter(i => i.phase !== 'cleared' || (i.cleared_at || 0) >= cutoff || (i.first_called || 0) >= cutoff)
                       .sort((a, b) => (b.first_called || 0) - (a.first_called || 0));
-  if (newFocus && incidents.some(i => i.id === newFocus)) {                              // new call: zoom right away
-    toneFor(incidents.find(i => i.id === newFocus));
-    newUntil.set(newFocus, Date.now() + NEW_HOLD * 1000);
+  // a call that really just came up (not one already on the board that got an update or reopened, and
+  // called within the last 10 minutes): tone, zoom right away, flash red on the board and hold 60 s, once
+  const nf = newFocus && incidents.find(i => i.id === newFocus);
+  const firstLoad = !apply.loaded; apply.loaded = true;
+  const brandNew = nf && !firstLoad && !wasShown(nf.id) && Date.now() / 1000 - (nf.first_called || 0) < 600;
+  incidents.forEach(i => everShown.add(i.id));
+  if (brandNew) {
+    toneFor(nf);
+    newUntil.set(nf.id, Date.now() + NEW_HOLD * 1000);
     setTimeout(render, NEW_HOLD * 1000 + 50);                    // stop the flash
-    return focus(newFocus, true);
+    return focus(nf.id, true);
   }
   if (!incidents.length) return hadFocus ? overview() : (render(), schedule());
   if (!incidents.some(i => i.id === focusId)) return focus(incidents[0].id, true);       // focused call cleared
