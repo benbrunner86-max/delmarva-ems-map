@@ -604,8 +604,8 @@ const WX_COLORS = {
   'Cold Weather Advisory':'#afeeee', 'Wind Chill Advisory':'#afeeee', 'High Surf Advisory':'#ba55d3',
   'Low Water Advisory':'#a52a2a', 'Air Stagnation Advisory':'#808080', 'Ashfall Advisory':'#696969',
 };
-// tropical watches are always drawn, listed and toured, like warnings
-const bigWatch = a => a.kind === 'watch' && /^(Hurricane|Tropical Storm|Storm Surge|Typhoon) Watch$/.test(a.event || '');
+// tropical and flood watches are always drawn, listed and toured, like warnings
+const bigWatch = a => a.kind === 'watch' && /^(Hurricane|Tropical Storm|Storm Surge|Typhoon|Flood|Flash Flood|Coastal Flood) Watch$/.test(a.event || '');
 const shownAlways = a => a.kind === 'warning' || bigWatch(a);
 const wxColor = a => WX_COLORS[a.event] || (a.kind === 'warning' ? '#ff3b3b' : a.kind === 'watch' ? '#ffd23f' : '#9ad0ff');
 // dark text on light badges, white text on dark ones
