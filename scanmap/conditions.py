@@ -37,6 +37,11 @@ CRAWL_STATIONS = [("Dover", "Kent (DE)", "KDOV"),
                   ("Salisbury", "Wicomico", "KSBY"), ("Ocean City", "Worcester", "KOXB"),
                   ("Wallops Island", "Accomack", "KWAL"), ("Melfa", "Accomack", "KMFV")]
 
+# where those stations are, for the wind map
+STATION_LL = {"KDOV": (39.130, -75.466), "KW29": (38.977, -76.330), "KESN": (38.804, -76.069),
+              "KCGE": (38.539, -76.030), "KGED": (38.689, -75.359), "KSBY": (38.340, -75.510),
+              "KOXB": (38.310, -75.124), "KWAL": (37.940, -75.466), "KMFV": (37.647, -75.761)}
+
 CRAWL_TOWNS = {
     "Talbot": ["Easton", "St. Michaels"], "Queen Anne's": ["Centreville", "Stevensville"],
     "Caroline": ["Denton", "Federalsburg"], "Kent": ["Chestertown", "Rock Hall"],
@@ -240,7 +245,8 @@ class Conditions:
         """Current temperatures for the crawl, from the National Weather Service's airport weather
         stations around the peninsula (official readings, no daily limit). Open-Meteo is only the
         backup, because its free daily allowance is shared with the ice check."""
-        out = []
+        out, winds = [], []
+        kmh = lambda q: round(q["value"] * 0.621371) if isinstance(q, dict) and q.get("value") is not None else None
         async with httpx.AsyncClient(timeout=15, headers=NWS_HEADERS) as c:
             for town, county, st in CRAWL_STATIONS:
                 try:
@@ -252,6 +258,11 @@ class Conditions:
                     fresh = ts and (datetime.now(timezone.utc) - datetime.fromisoformat(ts.replace("Z", "+00:00"))).total_seconds() < 3 * 3600
                     if v is not None and fresh:
                         out.append({"town": town, "county": county, "f": round(v * 9 / 5 + 32)})
+                    mph, gust = kmh(p.get("windSpeed")), kmh(p.get("windGust"))      # NWS gives km/h
+                    if fresh and mph is not None and st in STATION_LL:
+                        winds.append({"town": town, "station": st, "lat": STATION_LL[st][0], "lon": STATION_LL[st][1],
+                                      "mph": mph, "gust": gust, "dir": (p.get("windDirection") or {}).get("value"),
+                                      "time": ts})
                 except Exception as e:
                     log.debug("station %s: %s", st, e)
         if len(out) < 4:                                   # most stations quiet: try Open-Meteo
@@ -270,6 +281,7 @@ class Conditions:
                 log.warning("temperatures backup failed: %s", e)
         if out:
             self.state["temps"] = out
+        self.state["winds"] = winds
         return bool(out)
 
     # ------------------------------------------------------ road closures and work zones

@@ -149,6 +149,17 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 .rt{color:#0b1726;background:#e8f1fa;border:0;border-radius:4px;padding:0 5px;font:700 11px Outfit,sans-serif;box-shadow:none;line-height:16px}
 .rt.maj{background:#ffffff}
 .shieldIcon{background:none;border:0}
+.windIcon{background:none;border:0}
+.wind{position:absolute;transform:translate(-50%,-50%);background:#0b1726e8;border:1px solid #ffffff2a;border-radius:9px;padding:2px 7px 3px;text-shadow:0 1px 2px #000;font-family:Outfit,sans-serif;white-space:nowrap;text-align:center;line-height:1}
+.wind .wr{display:flex;align-items:center;justify-content:center;gap:3px}
+.wind .warr{width:16px;height:16px}
+.wind b{font:800 23px/1 Outfit,sans-serif}
+.wind span{display:block;font:700 10.5px/1.15 Outfit,sans-serif}
+.wind em{display:block;font:600 10.5px/1.15 Inter,sans-serif;font-style:normal;color:#e8f1fa}
+#windBox{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:900;background:#0b1726e6;border:1px solid var(--line);border-radius:10px;padding:8px 16px;text-align:center;display:none;pointer-events:none}
+#windBox.show{display:block}
+#windBox b{display:block;font:800 20px/1.2 Outfit,sans-serif;color:#fff}
+#windBox span{font:500 12px Inter,sans-serif;color:var(--dim)}
 .shield{position:absolute;transform:translate(-50%,-50%);filter:drop-shadow(0 1px 2px #000a);line-height:0}
 .shield.st{transform:translate(-50%,-50%) scale(var(--shs,1))}
 .rt::before{display:none}
@@ -157,7 +168,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 .leaflet-bar a{background:#0f2134;color:var(--ink);border-color:var(--line)}
 </style>
 <main>
-  <div id="mapwrap"><div id="map" style="position:absolute;inset:0"></div><div id="progress"></div></div>
+  <div id="mapwrap"><div id="map" style="position:absolute;inset:0"></div><div id="windBox"></div><div id="progress"></div></div>
   <aside>
     <h2>Calls in the last 24 hours <small id="newestNote">newest first</small></h2>
     <ul id="list"></ul>
@@ -170,6 +181,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
         <button id="dClear">Mark one under control</button>
         <button id="dSilver">Sample Silver Alert</button>
         <button id="dTornado">Sample tornado warning</button>
+        <button id="dWind">Sample high winds</button>
         <button id="dCoastal">Sample coastal flood warning</button>
         <button id="dMix">Sample mix of watches/warnings</button>
         <button id="dIce">Sample icy roads</button>
@@ -341,6 +353,7 @@ if (typeof ROADS_FULL !== 'undefined' && ROADS_FULL.length) {
   const W = [[6.5, 3], [5.5, 2.4], [4.2, 1.7], [3, 1.1]], C = ['#ffffff', '#dfe8f1', '#b7c9da', '#8fa6bc'];
   const groups = [L.layerGroup(), L.layerGroup(), L.layerGroup(), L.layerGroup()];
   for (const [k, ref, , pts] of ROADS_FULL) {
+    if (k > 1) continue;                    // smaller routes (secondary/local roads) are left off
     L.polyline(pts, {renderer:cv, color:'#0b1726', weight:W[k][0], opacity:.85, interactive:false}).addTo(groups[k]);
     L.polyline(pts, {renderer:cv, color:C[k], weight:W[k][1], opacity:k > 2 ? .6 : .8, interactive:false}).addTo(groups[k]);
   }
@@ -438,7 +451,7 @@ function shieldIcon(net, num, major) {
 if (typeof ROADS_FULL !== 'undefined' && ROADS_FULL.length) {
   const far = [], near = [];                 // spaced shields: far ~16 km apart, near ~4 km apart
   for (const [k, ref, , pts] of ROADS_FULL) {
-    if (!ref || pts.length < 2) continue;
+    if (!ref || pts.length < 2 || k > 1) continue;                         // main routes only
     const mid = L.latLng(pts[pts.length >> 1]);
     if (mid.lat > 39.9 || mid.lng < -76.5) continue;                       // Delmarva and its bridges
     const refs = ref.split(';').map(parseRef).filter(Boolean).slice(0, 2);
@@ -734,6 +747,7 @@ function radarStop() {                    // back to the faint loop (a new call 
   if (!radarMode) return false;
   radarMode = false; clearTimeout(radarEndTimer);
   mapEl.classList.remove('radar-show');
+  if (typeof windClear === 'function') windClear();
   clearTimeout(radarTimer);
   radarLayersOn(); radarFrame(radarFrames.length - 1);
   return true;
@@ -748,6 +762,46 @@ function radarDone() {
 refreshRadar(); radarFrame(radarFrames.length - 1);
 setInterval(() => { refreshRadar(); if (!radarMode) radarFrame(radarFrames.length - 1); }, 5 * 60e3);
 setInterval(() => { if (!radarMode && Date.now() - radarLast >= RADAR_EVERY) radarShow(); }, 5000);
+
+// ---------- wind maps ----------
+// When any weather station reports winds or gusts over 30 mph, every 15 minutes the map pulls back to the
+// whole peninsula for 30 seconds of reported wind speeds, then 30 seconds of gusts. It works like the
+// radar show (a new call ends it early).
+const WIND_TRIGGER = 30, WIND_EVERY = 15 * 60e3, WIND_SECS = 30e3;
+let winds = [], windLast = Date.now() - WIND_EVERY + 60e3;
+map.createPane('windPane').style.zIndex = 650;
+const windLayer = L.layerGroup().addTo(map);
+const windy = () => winds.some(w => w.mph > WIND_TRIGGER || (w.gust || 0) > WIND_TRIGGER);
+const windColor = v => v >= 58 ? '#ff3df2' : v >= 46 ? '#ff2b2b' : v >= 39 ? '#ff7a1a' : v >= 30 ? '#ffd23f' : v >= 20 ? '#9be15d' : '#7fd3ff';
+const compass = d => d == null ? '' : ['N','NE','E','SE','S','SW','W','NW'][Math.round(d / 45) % 8];
+function drawWind(kind) {
+  windLayer.clearLayers();
+  const gust = kind === 'gust';
+  for (const w of winds) {
+    const v = gust ? w.gust : w.mph;
+    const arrow = w.dir == null || !w.mph ? '' :
+      `<svg class="warr" viewBox="0 0 20 20" style="transform:rotate(${(w.dir + 180) % 360}deg)"><path d="M10 1 L16 12 L11 10 L11 19 L9 19 L9 10 L4 12 Z" fill="currentColor"/></svg>`;
+    const html = `<div class="wind" style="color:${v == null ? '#9fb6cc' : windColor(v)}"><div class="wr">${arrow}<b>${v == null ? '–' : v}</b></div><span>${gust ? (v == null ? 'no gusts' : 'mph gust') : 'mph ' + compass(w.dir)}</span><em>${esc(w.town)}</em></div>`;
+    L.marker([w.lat, w.lon], {icon:L.divIcon({html, className:'windIcon', iconSize:[0, 0]}), pane:'windPane', interactive:false}).addTo(windLayer);
+  }
+  const box = document.getElementById('windBox');
+  const t = winds.map(w => w.time).filter(Boolean).sort().pop();
+  box.innerHTML = `<b>${gust ? 'Wind gusts' : 'Reported wind speeds'}</b><span>mph · NWS weather stations${t ? ' · as of ' + new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York'}) : ''}</span>`;
+  box.classList.add('show');
+  document.getElementById('rotateInfo').textContent = gust ? 'Wind gusts' : 'Wind speeds';
+}
+function windShow() {
+  radarMode = 'wind'; windLast = Date.now();
+  clearTimeout(rotateTimer);
+  if (ring) { map.removeLayer(ring); ring = null; }
+  map.closePopup();
+  map.flyToBounds(OVERVIEW, {duration:1.6});
+  map.getPane('shieldPane').style.display = 'none';          // road signs off while the wind numbers show
+  drawWind('speed');
+  radarEndTimer = setTimeout(() => { drawWind('gust'); radarEndTimer = setTimeout(radarDone, WIND_SECS); }, WIND_SECS);
+}
+function windClear() { windLayer.clearLayers(); document.getElementById('windBox')?.classList.remove('show'); map.getPane('shieldPane').style.display = ''; }
+setInterval(() => { if (!radarMode && windy() && Date.now() - windLast >= WIND_EVERY && Date.now() - radarLast > 20e3) windShow(); }, 5000);
 
 // ---------- bottom crawl ----------
 const fmtEnd = t => t ? new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York', weekday:'short'}) : '';
@@ -832,6 +886,7 @@ function drawAllRoadTraffic(on) {
 }
 function applyConditions(cond, sample) {
   lastCond = cond;
+  winds = cond.winds || [];
   drawTraffic(cond.speeds); if (cond.all_roads) { const keep = trafficLayer.getLayers(); trafficLayer.clearLayers(); drawAllRoadTraffic(true); keep.forEach(l => l.addTo(trafficLayer)); }
   drawIce(cond.ice); drawAlerts(cond.alerts); drawCrawl(cond, sample); drawRoadwork(cond.roadwork);
   const had = wxList.length;
@@ -1434,6 +1489,14 @@ function startDemo() {
     () => demoCond.alerts.push(...MIX), () => demoCond.alerts = demoCond.alerts.filter(a => !MIX.includes(a)));
   document.getElementById('dTornado').onclick = e => demoToggle(e.currentTarget,
     () => demoCond.alerts.push(TORNADO), () => demoCond.alerts = demoCond.alerts.filter(a => a !== TORNADO));
+  document.getElementById('dWind').onclick = e => demoToggle(e.currentTarget, () => {
+      const now = new Date().toISOString();
+      demoCond.winds = [['Dover',39.130,-75.466,24,38,320],['Stevensville',38.977,-76.330,31,44,300],['Easton',38.804,-76.069,27,41,310],
+        ['Cambridge',38.539,-76.030,29,40,305],['Georgetown',38.689,-75.359,22,35,315],['Salisbury',38.340,-75.510,26,39,300],
+        ['Ocean City',38.310,-75.124,36,52,295],['Wallops Island',37.940,-75.466,33,47,300],['Melfa',37.647,-75.761,28,null,310]]
+        .map(([town, lat, lon, mph, gust, dir]) => ({town, lat, lon, mph, gust, dir, time:now}));
+      windLast = 0;
+    }, () => { demoCond.winds = []; });
   setInterval(() => demoPush(), 1000);
   // a gentle scripted evening: a call every ~20s, each resolving 1.5–3 min later
   const tick = () => {
