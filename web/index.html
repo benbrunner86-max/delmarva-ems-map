@@ -770,7 +770,7 @@ setInterval(() => { refreshRadar(); if (!radarMode) radarFrame(radarFrames.lengt
 setInterval(() => { if (!radarMode && Date.now() - radarLast >= RADAR_EVERY) radarShow(); }, 5000);
 
 // ---------- wind maps ----------
-// When any weather station reports winds or gusts over 30 mph, every 15 minutes the map pulls back to the
+// While a wind warning, watch or advisory is in effect, every 15 minutes the map pulls back to the
 // whole peninsula for 30 seconds of reported wind speeds, then 30 seconds of gusts. It works like the
 // radar show (a new call ends it early).
 const pageStart = Date.now();
@@ -778,7 +778,10 @@ const WIND_TRIGGER = 30, WIND_EVERY = 15 * 60e3, WIND_SECS = 30e3;
 let winds = [], windLast = Date.now() - WIND_EVERY + 60e3;
 map.createPane('windPane').style.zIndex = 650;
 const windLayer = L.layerGroup().addTo(map);
-const windy = () => winds.some(w => w.mph > WIND_TRIGGER || (w.gust || 0) > WIND_TRIGGER);
+// only while a wind warning, watch or advisory is in effect (High Wind, Wind Advisory, Extreme Wind,
+// Gale/Storm and Hurricane Force Wind for the waters, Hurricane and Tropical Storm)
+const WIND_EVENTS = /\bWind\b|Gale|^Storm Warning|Hurricane|Tropical Storm/;
+const windy = () => winds.length > 0 && ((lastCond && lastCond.alerts) || []).some(a => WIND_EVENTS.test(a.event || '') && !/Wind Chill/.test(a.event || ''));
 const windColor = v => v >= 58 ? '#ff3df2' : v >= 46 ? '#ff2b2b' : v >= 39 ? '#ff7a1a' : v >= 30 ? '#ffd23f' : v >= 20 ? '#9be15d' : '#7fd3ff';
 const compass = d => d == null ? '' : ['N','NE','E','SE','S','SW','W','NW'][Math.round(d / 45) % 8];
 function drawWind(kind) {
