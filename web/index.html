@@ -1068,6 +1068,24 @@ function interval(n) {
   return cfg.rotate_10_plus;
 }
 
+// ---- after an update to this page on the server, reload so the 24/7 stream picks it up (checked every 10 min,
+// never in the middle of a new call's hold or a radar/wind show)
+(function () {
+  let first = null;
+  const sig = t => t.length + ':' + [...t].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 0);
+  async function check() {
+    try {
+      const t = await fetch(location.href.split('#')[0], {cache:'no-store'}).then(r => r.ok ? r.text() : null);
+      if (!t || t.indexOf('</html>') < 0) return;
+      const s = sig(t);
+      if (first === null) { first = s; return; }
+      const holding = [...newUntil.values()].some(v => v > Date.now());
+      if (s !== first && !holding && !radarMode) location.reload();
+    } catch (e) {}
+  }
+  setTimeout(check, 30e3); setInterval(check, 10 * 60e3);
+})();
+
 // ---- traffic camera under the call list: the nearest public camera, only if within a mile of the call
 let cams = [], camHls = null, camFor = null;
 const camBox = document.getElementById('cam'), camVid = camBox.querySelector('video');
