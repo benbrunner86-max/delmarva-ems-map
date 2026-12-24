@@ -157,7 +157,7 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 .wind span{display:block;font:700 10.5px/1.15 Outfit,sans-serif}
 .wind em{display:block;font:600 10.5px/1.15 Inter,sans-serif;font-style:normal;color:#e8f1fa}
 #map.wind-show .lbl,#map.wind-show .cty{display:none}   /* town and county names off while the wind numbers show */
-.wind b small{font:800 14px/1 Outfit,sans-serif;margin-left:2px}
+.wind b small{font:800 14px/1 Outfit,sans-serif;margin-right:2px}
 .wind.bare{color:#fff;background:none;border:0;padding:0;text-shadow:0 0 3px #000,0 0 6px #000,0 1px 2px #000}
 #windBox{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:900;background:#0b1726e6;border:1px solid var(--line);border-radius:10px;padding:8px 16px;text-align:center;display:none;pointer-events:none}
 #windBox.show{display:block}
@@ -787,11 +787,34 @@ const compass = d => d == null ? '' : ['N','NE','E','SE','S','SW','W','NW'][Math
 function drawWind(kind) {
   windLayer.clearLayers();
   const gust = kind === 'gust';
-  for (const w of winds) {             // just the number and the station's name, right on the map
+  // labels: direction then number (SE21); where two would overlap, both shrink and are nudged apart
+  const items = [];
+  for (const w of winds) {
     const v = gust ? w.gust : w.mph;
     if (v == null) continue;
-    L.marker([w.lat, w.lon], {icon:L.divIcon({html:`<div class="wind bare"><b>${v}${!gust && compass(w.dir) ? `<small>${compass(w.dir)}</small>` : ''}</b><em>${esc(w.town)}</em></div>`,
-      className:'windIcon', iconSize:[0, 0]}), pane:'windPane', interactive:false}).addTo(windLayer);
+    const dir = !gust ? compass(w.dir) : '';
+    const p = map.latLngToContainerPoint([w.lat, w.lon]);
+    const wd = Math.max(String(v).length * 14 + dir.length * 9, w.town.length * 6.2) + 8;
+    items.push({w, v, dir, x:p.x, y:p.y, wd, ht:38, dx:0, dy:0, k:1});
+  }
+  items.sort((a, b) => b.v - a.v);                       // strongest placed first
+  const hit = (a, b) => Math.abs((a.x + a.dx) - (b.x + b.dx)) * 2 < (a.wd * a.k + b.wd * b.k) &&
+                        Math.abs((a.y + a.dy) - (b.y + b.dy)) * 2 < (a.ht * a.k + b.ht * b.k);
+  const placed = [];
+  for (const it of items) {
+    for (let round = 0; round < 12; round++) {
+      const o = placed.find(q => hit(it, q));
+      if (!o) break;
+      it.k = o.k = .78;                                   // both get smaller
+      let ux = (it.x + it.dx) - (o.x + o.dx), uy = (it.y + it.dy) - (o.y + o.dy);
+      const n = Math.hypot(ux, uy) || 1; if (n < 1) { ux = 0; uy = 1; }
+      it.dx += ux / n * 7; it.dy += uy / n * 7;           // and this one steps away a little at a time
+    }
+    placed.push(it);
+  }
+  for (const it of placed) {
+    const html = `<div class="wind bare" style="transform:translate(calc(-50% + ${it.dx.toFixed(1)}px), calc(-50% + ${it.dy.toFixed(1)}px)) scale(${it.k})"><b>${it.dir ? `<small>${it.dir}</small>` : ''}${it.v}</b><em>${esc(it.w.town)}</em></div>`;
+    L.marker([it.w.lat, it.w.lon], {icon:L.divIcon({html, className:'windIcon', iconSize:[0, 0]}), pane:'windPane', interactive:false}).addTo(windLayer);
   }
   const box = document.getElementById('windBox');
   const t = winds.map(w => w.time).filter(Boolean).sort().pop();
@@ -807,7 +830,8 @@ function windShow() {
   map.flyToBounds(OVERVIEW, {duration:1.6});
   map.getPane('shieldPane').style.display = 'none';          // road signs and town names off while the wind numbers show
   mapEl.classList.add('wind-show');
-  drawWind('speed');
+  setTimeout(() => radarMode === 'wind' && drawWind('speed'), 1700);       // once the zoom-out has landed
+  document.getElementById('rotateInfo').textContent = 'Wind speeds';
   radarEndTimer = setTimeout(() => { drawWind('gust'); radarEndTimer = setTimeout(radarDone, WIND_SECS); }, WIND_SECS);
 }
 function windClear() { windLayer.clearLayers(); document.getElementById('windBox')?.classList.remove('show'); map.getPane('shieldPane').style.display = ''; mapEl.classList.remove('wind-show'); }
@@ -1513,14 +1537,18 @@ function startDemo() {
     () => demoCond.alerts.push(...MIX), () => demoCond.alerts = demoCond.alerts.filter(a => !MIX.includes(a)));
   document.getElementById('dTornado').onclick = e => demoToggle(e.currentTarget,
     () => demoCond.alerts.push(TORNADO), () => demoCond.alerts = demoCond.alerts.filter(a => a !== TORNADO));
+  const WINDADV = {event:'Wind Advisory', kind:'advisory', counties:['Talbot','Dorchester','Worcester'], ends:Date.now() + 12 * 3600e3, headline:'Sample only. Wind Advisory: west winds 20 to 30 mph with gusts up to 45 mph.', shapes:[]};
   document.getElementById('dWind').onclick = e => demoToggle(e.currentTarget, () => {
       const now = new Date().toISOString();
       demoCond.winds = [['Dover',39.130,-75.466,24,38,320],['Stevensville',38.977,-76.330,31,44,300],['Easton',38.804,-76.069,27,41,310],
         ['Cambridge',38.539,-76.030,29,40,305],['Georgetown',38.689,-75.359,22,35,315],['Salisbury',38.340,-75.510,26,39,300],
         ['Ocean City',38.310,-75.124,36,52,295],['Wallops Island',37.940,-75.466,33,47,300],['Melfa',37.647,-75.761,28,null,310]]
         .map(([town, lat, lon, mph, gust, dir]) => ({town, lat, lon, mph, gust, dir, time:now}));
+      demoCond.winds.push({town:'Trappe', lat:38.66, lon:-76.06, mph:30, gust:42, dir:300, time:now},
+                          {town:'Oxford', lat:38.69, lon:-76.17, mph:28, gust:40, dir:300, time:now});   // close neighbors
+      demoCond.alerts.push(WINDADV);
       windLast = 0;
-    }, () => { demoCond.winds = []; });
+    }, () => { demoCond.winds = []; demoCond.alerts = demoCond.alerts.filter(a => a !== WINDADV); });
   setInterval(() => demoPush(), 1000);
   // a gentle scripted evening: a call every ~20s, each resolving 1.5–3 min later
   const tick = () => {
