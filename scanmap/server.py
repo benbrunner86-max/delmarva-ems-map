@@ -67,6 +67,13 @@ class LiveServer:
         q.put_nowait(msg)
 
     async def publish_conditions(self, cond: dict):
+        # a show asked for by hand (sudo touch ~delmarva/preview_wind): every open map runs it once, next
+        from pathlib import Path
+        try:
+            at = (Path.home() / "preview_wind").stat().st_mtime
+            cond = dict(cond, preview={"kind": "wind", "at": at})
+        except OSError:
+            pass
         self.conditions = cond
         msg = json.dumps({"conditions": cond})
         pub = json.dumps({"conditions": public_conditions(cond)})

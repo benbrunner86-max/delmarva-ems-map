@@ -767,6 +767,7 @@ setInterval(() => { if (!radarMode && Date.now() - radarLast >= RADAR_EVERY) rad
 // When any weather station reports winds or gusts over 30 mph, every 15 minutes the map pulls back to the
 // whole peninsula for 30 seconds of reported wind speeds, then 30 seconds of gusts. It works like the
 // radar show (a new call ends it early).
+const pageStart = Date.now();
 const WIND_TRIGGER = 30, WIND_EVERY = 15 * 60e3, WIND_SECS = 30e3;
 let winds = [], windLast = Date.now() - WIND_EVERY + 60e3;
 map.createPane('windPane').style.zIndex = 650;
@@ -887,6 +888,14 @@ function drawAllRoadTraffic(on) {
 function applyConditions(cond, sample) {
   lastCond = cond;
   winds = cond.winds || [];
+  const pv = cond.preview;                 // a wind show asked for by hand: run it next, once
+  if (pv && pv.kind === 'wind' && pv.at !== applyConditions.pvAt) {
+    const first = applyConditions.pvAt === undefined; applyConditions.pvAt = pv.at;
+    if (Date.now() / 1000 - pv.at < 600 && !(first && Date.now() - pageStart > 600e3)) {
+      if (radarMode) radarStop();
+      setTimeout(windShow, 500);
+    }
+  }
   drawTraffic(cond.speeds); if (cond.all_roads) { const keep = trafficLayer.getLayers(); trafficLayer.clearLayers(); drawAllRoadTraffic(true); keep.forEach(l => l.addTo(trafficLayer)); }
   drawIce(cond.ice); drawAlerts(cond.alerts); drawCrawl(cond, sample); drawRoadwork(cond.roadwork);
   const had = wxList.length;
