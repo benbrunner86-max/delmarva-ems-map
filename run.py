@@ -154,6 +154,10 @@ async def handle_call(rep: Report, board: IncidentBoard, geocoder: Geocoder):
     text = f.get("text", "")
     under = any(w in text.lower() for w in UNDER_CONTROL)
     if existing:
+        # the run log / calls page lists the same call again on every check: only a change is news
+        from scanmap.incidents import spell_out
+        if spell_out(text[:160]) == spell_out(existing.details or "") and not under:
+            return
         info = {"details": text[:160], "status": "under_control" if under else "active",
                 "traffic_impact": existing.category == "crash" and any(w in text.lower() for w in ("lane", "road", "blocked", "closed", "tow"))}
         return await board.update(existing.id, info, text)
