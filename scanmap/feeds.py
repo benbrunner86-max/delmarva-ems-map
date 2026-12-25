@@ -1038,6 +1038,9 @@ class ScannerIntelFeed(_Poller):
             data = r.json()
             for f in (data.get("feeds") if isinstance(data, dict) else data) or []:
                 fid = f.get("id") or f.get("feed_id")
+                fst = str(f.get("state") or f.get("state_code") or "").upper()[:2]
+                if fst and fst != st:                 # the filter isn't always applied: same-named counties elsewhere
+                    continue
                 text = " ".join(str(f.get(k) or "") for k in ("name", "agency", "county", "description", "location", "city"))
                 county = self._county(text, st)
                 if fid and county:
@@ -1071,6 +1074,9 @@ class ScannerIntelFeed(_Poller):
                     ts = e.get("timestamp") or e.get("created_at")
                     if ts and ts > self.since.get(fid, ""):
                         self.since[fid] = ts
+                    la, lo = e.get("lat"), e.get("lng")
+                    if la is not None and lo is not None and not (37.0 < la < 39.9 and -76.6 < lo < -74.9):
+                        continue                               # not on Delmarva
                     kind = str(e.get("incident_type") or "incident").replace("_", " ")
                     parts = [kind.capitalize(), e.get("narrative") or "",
                              f"Location: {e['location_raw']}" if e.get("location_raw") else "",
