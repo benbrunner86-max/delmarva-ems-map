@@ -927,6 +927,82 @@ class BlueskyFeed(_Poller):
         return out
 
 
+class AlertMailFeed(_Poller):
+    """County emergency alerts (Everbridge "Citizen Alert" and similar) that arrive by email in the map's
+    mailbox. Reads only messages from the alert senders, read-only (nothing is marked read, moved or
+    deleted), over Gmail's IMAP with an app password kept in the server's settings file."""
+    every = 120
+    SENDERS = ("everbridge", "citizen alert", "alert@", "notification")
+
+    def __init__(self, user: str, password: str, host: str = "imap.gmail.com"):
+        super().__init__()
+        self.user, self.password, self.host = user, password, host
+        self._place = BlueskyFeed([])._place
+
+    def _read(self) -> list[dict]:
+        import email
+        import email.header
+        import email.utils
+        import imaplib
+        def dec(v):
+            return "".join(t.decode(c or "utf-8", "replace") if isinstance(t, bytes) else t
+                           for t, c in email.header.decode_header(v or ""))
+        out = []
+        m = imaplib.IMAP4_SSL(self.host, timeout=30)
+        try:
+            m.login(self.user, self.password)
+            m.select("INBOX", readonly=True)
+            since = time.strftime("%d-%b-%Y", time.gmtime(time.time() - 86400))
+            _, data = m.search(None, f'(SINCE {since} FROM "everbridge")')
+            ids = (data[0] or b"").split()[-40:]
+            for i in ids:
+                _, msg = m.fetch(i, "(BODY.PEEK[])")
+                raw = next((x[1] for x in msg if isinstance(x, tuple)), None)
+                if not raw:
+                    continue
+                e = email.message_from_bytes(raw)
+                body = ""
+                for part in e.walk():
+                    if part.get_content_type() == "text/plain" and not part.get_filename():
+                        body = part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace")
+                        break
+                if not body:
+                    for part in e.walk():
+                        if part.get_content_type() == "text/html":
+                            html = part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8", "replace")
+                            body = re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(style|script).*?</\1>", " ", html))
+                            break
+                body = re.sub(r"\s+", " ", body).strip()
+                body = re.split(r"(?i)\b(to unsubscribe|manage your|you are receiving this|this message was sent)", body)[0]
+                when = email.utils.parsedate_to_datetime(e["Date"]).timestamp() if e["Date"] else time.time()
+                out.append({"id": e["Message-ID"] or f"{i}", "from": dec(e["From"]), "subject": dec(e["Subject"]),
+                            "body": body[:1200], "time": when})
+        finally:
+            try:
+                m.logout()
+            except Exception:
+                pass
+        return out
+
+    async def fetch(self) -> list[Report]:
+        msgs = await asyncio.to_thread(self._read)
+        out = []
+        for msg in msgs:
+            if time.time() - msg["time"] > 6 * 3600:
+                continue
+            frm = (msg["from"] + " " + msg["subject"]).lower()
+            if not any(k in frm for k in self.SENDERS):
+                continue
+            text = f"{msg['subject']}: {msg['body']}".strip(": ")
+            county = self._place(msg["from"] + " " + text)
+            if not county:
+                continue
+            org = re.sub(r"\s*<.*?>", "", msg["from"]).strip(' "') or "County alert"
+            out.append(Report("Alert", org, text[:900], county=county, posted_at=msg["time"],
+                              key=f"mail:{msg['id']}"))
+        return out
+
+
 def build_feeds(cfg: dict) -> list:
     feeds_cfg = cfg.get("feeds", {}) or {}
     counties = COUNTIES
@@ -985,6 +1061,9 @@ def build_feeds(cfg: dict) -> list:
     if here_key and (feeds_cfg.get("here_crashes") or {}).get("enabled", True):
         hc = feeds_cfg.get("here_crashes") or {}
         out.append(HereCrashFeed(here_key, hc.get("every_minutes", 20), hc.get("daily_cap", HereCrashFeed.DAILY_CAP)))
+    mail_user, mail_pass = os.environ.get("ALERT_MAIL_USER", ""), os.environ.get("ALERT_MAIL_PASSWORD", "")
+    if mail_user and mail_pass:                        # county alert emails (Talbot Citizen Alert, etc.)
+        out.append(AlertMailFeed(mail_user, mail_pass))
     bs = feeds_cfg.get("bluesky") or {}
     if bs.get("enabled", True):
         out.append(BlueskyFeed(bs.get("accounts") or [{"handle": "baltimorefirebot.bsky.social",
