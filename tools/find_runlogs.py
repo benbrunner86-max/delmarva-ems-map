@@ -37,6 +37,16 @@ SEEDS = [
     "https://www.hebronvfd.com", "https://www.ocvfc.com", "https://www.showellvfd.com",
     "https://www.girdletree.org", "https://www.pocomokefire.com", "https://ceciltonvfd1.chiefpoint.com",
     "https://www.cfc5.net", "https://www.hartlyfire51.com",
+    # Dec 24 2026: Talbot, Caroline, Dorchester, Queen Anne's, Wicomico and Kent (MD) companies; their
+    # Links pages lead to the rest of each county's companies
+    "https://www.hurlockvfc.org", "https://www.chestertownvfc.org", "https://kennedyvillevfc.com",
+    "https://www.goldsboro700.com", "https://www.eastonvfd.org", "https://www.ridgelyvfd.org",
+    "https://www.federalsburgvfc.com", "https://www.cambridgerescue.org", "https://www.cordovavfd.org",
+    "https://www.trappevfc.org", "https://www.oxfordfire.org", "https://www.tilghmanvfc.com",
+    "https://www.queenstownvfd.org", "https://www.grasonvillevfd.org", "https://www.sudlersvillevfc.org",
+    "https://www.churchhillvfc.com", "https://www.rockhallvfc.org", "https://www.galenavfc.org",
+    "https://www.fruitlandvfc.com", "https://www.delmarfire.org", "https://www.parsonsburgvfc.com",
+    "https://www.sharptownvfd.org", "https://www.mardelavfc.com", "https://www.vienna-vfc.org",
 ]
 LINK_PAGES = ("/links", "/links.cfm", "/Links")
 SKIP = re.compile(r"facebook|twitter|instagram|youtube|google|broadcastify|weather|\.gov\b|\.mil\b|"
