@@ -6,6 +6,7 @@ WRITE_TIMEOUT = 30    # seconds a viewer may take to accept one update
 
 import asyncio
 import json
+import re
 import logging
 from pathlib import Path
 
@@ -141,6 +142,55 @@ class LiveServer:
             self.clients.pop(q, None)
         return resp
 
+    # ---- daily forecast Shorts (behind the map login): watch, download, copy the title and description ----
+    @staticmethod
+    def _shorts_dir():
+        import os
+        return Path(os.environ.get("SHORTS_DIR") or Path.home() / "shorts")
+
+    async def shorts_page(self, request):
+        import html
+        if request.get("public"):
+            raise web.HTTPForbidden()
+        d = self._shorts_dir()
+        items = sorted(d.glob("20*.mp4"), reverse=True)[:14] if d.exists() else []
+        cards = []
+        for i, f in enumerate(items):
+            txt = f.with_suffix(".txt")
+            body = txt.read_text() if txt.exists() else ""
+            title, _, desc = body.partition("\n\n")
+            cards.append(f"""<section><h2>{html.escape(f.stem)}{' (today)' if i == 0 else ''}</h2>
+<video src="{f.name}" controls playsinline preload="{'metadata' if i == 0 else 'none'}"></video>
+<p><a class="b" href="{f.name}" download>Download video</a></p>
+<label>Title <button onclick="cp(this)">Copy</button></label><textarea rows="2" readonly>{html.escape(title.strip())}</textarea>
+<label>Description <button onclick="cp(this)">Copy</button></label><textarea rows="8" readonly>{html.escape(desc.strip())}</textarea>
+</section>""")
+        page = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Daily forecast Shorts</title><style>
+body{{font-family:system-ui,sans-serif;background:#0b1726;color:#e8f1fa;margin:0;padding:16px;max-width:560px;margin:auto}}
+h1{{font-size:22px}} h2{{font-size:18px;color:#4fb3e8}} section{{background:#132438;border-radius:14px;padding:14px;margin:14px 0}}
+video{{width:100%;max-height:70vh;border-radius:10px;background:#000}} textarea{{width:100%;box-sizing:border-box;background:#0b1726;color:#e8f1fa;border:1px solid #2a4560;border-radius:8px;padding:8px;font:14px system-ui}}
+label{{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-weight:600}}
+button,.b{{background:#ff5c3a;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;text-decoration:none;display:inline-block}}
+p.n{{color:#9db3c8;font-size:14px}}</style></head><body>
+<h1>Daily forecast Shorts</h1>
+<p class="n">A new one is made every morning around 5:45. Download it, then post it in the YouTube app as a Short and paste the title and description. You can add a song from YouTube's library in the app.</p>
+{''.join(cards) or '<p>No Shorts yet: the first one is made tomorrow morning.</p>'}
+<script>function cp(b){{const t=b.parentNode.nextElementSibling;t.select();navigator.clipboard.writeText(t.value);b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)}}</script>
+</body></html>"""
+        return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store"})
+
+    async def shorts_file(self, request):
+        if request.get("public"):
+            raise web.HTTPForbidden()
+        name = request.match_info["name"]
+        if not re.fullmatch(r"20\d\d-\d\d-\d\d\.mp4", name):
+            raise web.HTTPNotFound()
+        f = self._shorts_dir() / name
+        if not f.exists():
+            raise web.HTTPNotFound()
+        return web.FileResponse(f, headers={"Content-Disposition": f'inline; filename="delmarva-forecast-{name}"'})
+
     async def music_list(self, request):
         """Background music: audio files in web/music with their credits (credits.json)."""
         folder = WEB_DIR / "music"
@@ -172,6 +222,9 @@ class LiveServer:
         app.router.add_get("/events", self.events)
         app.router.add_get("/settings", self.settings)
         app.router.add_get("/history", self.history)
+        app.router.add_get("/shorts", lambda r: web.HTTPFound("/shorts/"))
+        app.router.add_get("/shorts/", self.shorts_page)
+        app.router.add_get("/shorts/{name}", self.shorts_file)
         app.router.add_post("/api/remove", self.remove)
         app.router.add_get("/music/list.json", self.music_list)
         app.router.add_static("/music/", WEB_DIR / "music", show_index=False)

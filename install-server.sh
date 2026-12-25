@@ -40,7 +40,9 @@ export DEBIAN_FRONTEND=noninteractive
 rm -f /etc/apt/sources.list.d/caddy-stable.list
 apt-get update -y
 apt-get install -y python3 python3-venv python3-pip ffmpeg curl ca-certificates \
-                   debian-keyring debian-archive-keyring apt-transport-https gnupg iptables-persistent
+                   debian-keyring debian-archive-keyring apt-transport-https gnupg iptables-persistent \
+                   libcairo2 fonts-dejavu-core
+apt-get install -y fonts-inter 2>/dev/null || true      # the daily Short's font (DejaVu is the fallback)
 
 # ---------------------------------------------------------------- app files
 say "Copying the bot to $APP_DIR…"
@@ -184,6 +186,40 @@ EOF
 systemctl daemon-reload
 systemctl enable --now delmarva-ems
 systemctl restart delmarva-ems
+
+# ---------------------------------------------------------------- daily forecast Short (5:45 a.m. Eastern)
+say "Setting up the daily forecast Short…"
+cat > /etc/systemd/system/delmarva-short.service <<EOF
+[Unit]
+Description=Daily Delmarva forecast Short
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=delmarva
+WorkingDirectory=$APP_DIR
+EnvironmentFile=$ENV_FILE
+ExecStart=$APP_DIR/venv/bin/python $APP_DIR/tools/daily_short.py
+Nice=19
+IOSchedulingClass=idle
+MemoryMax=450M
+TimeoutStartSec=40min
+EOF
+cat > /etc/systemd/system/delmarva-short.timer <<EOF
+[Unit]
+Description=Make the daily Delmarva forecast Short every morning
+
+[Timer]
+OnCalendar=*-*-* 05:45:00 America/New_York
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl daemon-reload
+systemctl enable --now delmarva-short.timer
 
 # ---------------------------------------------------------------- HTTPS + password (Caddy)
 if ! command -v caddy >/dev/null; then
