@@ -177,6 +177,13 @@ def _restore(rec: dict) -> Incident:
                    road=rec.get("road", ""), between=rec.get("between", ""), geo_tried=bool(rec.get("between")))
     if inc.phase not in ("active", "under_control", "traffic"):
         inc.phase = "active"
+    from .places import fix_county, town_lookup
+    fixed = fix_county(inc.town, inc.county)            # one-time repair: a Milton (DE) call saved under Dorchester
+    if fixed != inc.county:
+        inc.county = fixed
+        hit = town_lookup(inc.town, fixed)
+        if hit and inc.precision == "town":
+            inc.lat, inc.lon = hit[0], hit[1]
     # one-time fix for calls kept "fresh" by feeds re-listing them: a call with no updates at all counts
     # from its start time (feed-backed road and power calls keep their own clocks)
     if not inc.reports and inc.source not in ("CHART", "TomTom", "HERE", "Speeds", "Power"):
@@ -264,6 +271,13 @@ class IncidentBoard:
             if v.get("first_called", 0) < cutoff and (v.get("cleared_at") or time.time()) < cutoff:
                 continue
             row = dict(v)
+            from .places import fix_county, town_lookup
+            fixed = fix_county(row.get("town", ""), row.get("county", ""))
+            if fixed != row.get("county"):                  # saved under the wrong county (Milton, DE as Dorchester)
+                row["county"] = fixed
+                hit = town_lookup(row.get("town"), fixed)
+                if hit and row.get("precision") == "town":
+                    row["lat"], row["lon"] = hit[0], hit[1]
             if v.get("cleared_at"):
                 row["cleared_local"] = local_time(v["cleared_at"])
                 row["phase"] = "cleared"

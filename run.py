@@ -204,6 +204,12 @@ async def handle_call(rep: Report, board: IncidentBoard, geocoder: Geocoder):
                 "traffic_impact": existing.category == "crash" and any(w in text.lower() for w in ("lane", "road", "blocked", "closed", "tow"))}
         return await board.update(existing.id, info, text)
     nature0 = f.get("nature", "Call").title()
+    from scanmap.places import fix_county
+    fixed = fix_county(f.get("city", ""), rep.county)
+    if fixed != rep.county:                   # e.g. a Milton (DE) call filed under Dorchester: no Milton there
+        log.info("  county corrected: %s is in %s, not %s", f.get("city"), fixed, rep.county)
+        rep.county = fixed
+        f["county"] = fixed
     twin = board.similar(rep.county, f.get("city", ""), _category(nature0 + " " + text), rep.posted_at)
     if twin:                                  # radio already put this call on the map
         twin.chart_key = rep.key

@@ -30,7 +30,7 @@ TOWNS = {
     },
     "Kent": {
         "Chestertown": (39.209, -76.067), "Rock Hall": (39.138, -76.235),
-        "Galena": (39.342, -75.877), "Millington": (39.259, -75.838),
+        "Galena": (39.342, -75.877), "Millington": (39.259, -75.838), "Georgetown": (39.364, -75.885),
         "Betterton": (39.367, -76.063), "Worton": (39.287, -76.097),
         "Tolchester": (39.213, -76.238), "Kennedyville": (39.297, -75.995),
     },
@@ -84,6 +84,7 @@ TOWNS = {
     "Kent (DE)": {
         "Dover": (39.158, -75.524), "Smyrna": (39.300, -75.605), "Milford": (38.913, -75.428),
         "Camden": (39.113, -75.542), "Wyoming": (39.118, -75.559), "Harrington": (38.924, -75.578),
+        "Marydel": (39.110, -75.746),   # Marydel straddles the state line (also listed under Caroline)
         "Felton": (39.008, -75.578), "Clayton": (39.290, -75.634), "Frederica": (39.009, -75.466),
         "Magnolia": (39.073, -75.477), "Hartly": (39.169, -75.713), "Kenton": (39.228, -75.666),
         "Leipsic": (39.244, -75.518), "Cheswold": (39.219, -75.585), "Houston": (38.917, -75.506),
@@ -92,6 +93,7 @@ TOWNS = {
     },
     "Sussex": {
         "Georgetown": (38.690, -75.386), "Lewes": (38.775, -75.139), "Rehoboth Beach": (38.721, -75.076),
+        "Delmar": (38.456, -75.577),     # Delmar straddles the state line (also listed under Wicomico)
         "Seaford": (38.641, -75.611), "Laurel": (38.557, -75.572), "Millsboro": (38.592, -75.291),
         "Milton": (38.778, -75.310), "Bridgeville": (38.743, -75.605), "Selbyville": (38.460, -75.221),
         "Dewey Beach": (38.693, -75.075), "Bethany Beach": (38.540, -75.055), "Fenwick Island": (38.462, -75.051),
@@ -153,6 +155,24 @@ def town_lookup(town: str | None, county: str | None):
             if name.lower() == t:
                 return lat, lon, name, c
     return None
+
+
+def town_counties(town: str) -> list[str]:
+    """Every covered county that has a town by this name (Milton -> ['Sussex']; Georgetown -> several)."""
+    k = " ".join((town or "").lower().replace("saint ", "st ").replace(".", "").split())
+    if not k:
+        return []
+    return [c for c, ts in TOWNS.items()
+            if any(" ".join(n.lower().replace("saint ", "st ").replace(".", "").split()) == k for n in ts)]
+
+
+def fix_county(town: str, county: str) -> str:
+    """The right county for a call in `town`: the given county if it has that town, otherwise the one
+    other covered county that does (a source that files a Milton, DE call under Dorchester)."""
+    have = town_counties(town)
+    if not have or county in have:
+        return county
+    return have[0] if len(have) == 1 else county
 
 
 def county_center(county: str):

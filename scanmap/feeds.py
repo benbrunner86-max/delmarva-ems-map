@@ -756,6 +756,10 @@ def run_log_town(rec: dict, default_county: str, site_state: str = "") -> tuple[
                         best = (pos + len(k), name, c, len(k))
         if best:
             return best[1], best[2]
+    if state:          # the company's state can be wrong (a DE call on a site filed as MD): try every county
+        found = run_log_town(rec, default_county, "") if not run_log_state(rec) else ("", default_county)
+        if found[0]:
+            return found
     return "", default_county
 
 
@@ -768,6 +772,10 @@ class RunLogFeed(_Poller):
                  town: str = ""):
         super().__init__()
         self.town = town                      # the company's home town: where a call with no town goes
+        from .places import fix_county
+        fixed = fix_county(town, county) if town else county     # a site filed under the wrong county
+        if fixed != county:
+            county, state = fixed, ""                              # and its state follows the county
         self.name, self.url, self.county, self.max_age = name, url, county, max_age_minutes * 60
         self.state = state or ("DE" if county in ("New Castle", "Kent (DE)", "Sussex") else
                                "VA" if county in ("Accomack", "Northampton") else "MD")
