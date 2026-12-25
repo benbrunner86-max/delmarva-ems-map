@@ -127,6 +127,10 @@ COUNTIES = list(TOWNS)
 # the main towns (before the OpenStreetMap villages and hamlets are added): for naming an area
 MAIN_TOWNS = {c: dict(ts) for c, ts in TOWNS.items()}
 
+# OpenStreetMap names that aren't towns people use there and clash with a real town elsewhere
+# (OSM has a "Milton" point in Dorchester; every Milton call is Milton, Delaware)
+OSM_SKIP = {"Dorchester": {"milton"}}
+
 try:
     import json as _json
     from pathlib import Path as _Path
@@ -135,6 +139,8 @@ try:
         for _c, _ts in _json.loads(_osm.read_text()).items():
             if _c in TOWNS:
                 for _n, _ll in _ts.items():
+                    if _n.lower() in OSM_SKIP.get(_c, set()):
+                        continue
                     TOWNS[_c].setdefault(_n, tuple(_ll))
 except Exception:      # a bad file must never stop the bot
     pass
