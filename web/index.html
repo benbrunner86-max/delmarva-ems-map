@@ -239,7 +239,7 @@ html.fit169 #cam p{font-size:15px}
 .radarBadge b{color:#7fd4ff}
 #map.radar-show .radarBadge{display:block}
 /* radar loop: the peninsula's shoreline and county lines turn white so they read through the radar colors */
-#map.radar-show path.cty-line{stroke:#fff;stroke-opacity:.9;stroke-width:1.6px}
+#map.radar-show path.cty-line,#map.wind-show path.cty-line{stroke:#fff;stroke-opacity:.9;stroke-width:1.6px}   /* white peninsula and county outlines during radar and wind maps */
 /* radar loop and wind maps: nothing else on the map but the radar or the wind numbers (and town names during radar) */
 #map.radar-show .leaflet-popup,#map.wind-show .leaflet-popup,#map.radar-show .leaflet-tooltip,#map.wind-show .leaflet-tooltip,
 #map.radar-show .rw,#map.wind-show .rw,#map.radar-show .cty,#map.radar-show .pw,#map.wind-show .pw{display:none}
