@@ -1010,8 +1010,21 @@ def main():
         for old in sorted(OUT_DIR.glob("20*.mp4"))[:-14]:        # keep two weeks
             old.unlink(missing_ok=True)
             old.with_suffix(".txt").unlink(missing_ok=True)
+            old.with_suffix(".posted").unlink(missing_ok=True)
     print(f"{out}  {secs:.1f}s video, made in {time.time() - t:.0f}s  theme={st['theme']} extras={st['extras']}")
     print(title)
+    # post it to YouTube, scheduled for SHORT_PUBLISH_AT, once the channel's sign-in is set up
+    token = Path(os.environ.get("YT_TOKEN_FILE") or Path.home() / "youtube_token.json")
+    if "--sample" not in sys.argv and "--no-upload" not in sys.argv and token.exists() and os.environ.get("YT_CLIENT_ID"):
+        sys.path.insert(0, str(ROOT / "tools"))
+        import youtube_upload
+        posted = OUT_DIR / f"{name}.posted"
+        if posted.exists():
+            print("Already posted today:", posted.read_text().strip())
+            return
+        vid, local, status = youtube_upload.upload(out, OUT_DIR / f"{name}.txt")
+        posted.write_text(f"https://youtube.com/shorts/{vid}  public at {local:%-I:%M %p} {local:%a %b %d}\n")
+        print("Posted:", posted.read_text().strip(), status)
 
 
 if __name__ == "__main__":

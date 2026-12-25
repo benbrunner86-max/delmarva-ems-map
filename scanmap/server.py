@@ -161,7 +161,7 @@ class LiveServer:
             title, _, desc = body.partition("\n\n")
             cards.append(f"""<section><h2>{html.escape(f.stem)}{' (today)' if i == 0 else ''}</h2>
 <video src="{f.name}" controls playsinline preload="{'metadata' if i == 0 else 'none'}"></video>
-<p><a class="b" href="{f.name}" download>Download video</a></p>
+<p><a class="b" href="{f.name}" download>Download video</a>{(' &nbsp; <a class="b" style="background:#2a7d4f" href="' + html.escape(f.with_suffix('.posted').read_text().split()[0]) + '">On YouTube</a><br><small>' + html.escape(' '.join(f.with_suffix('.posted').read_text().split()[1:])) + '</small>') if f.with_suffix('.posted').exists() else ''}</p>
 <label>Title <button onclick="cp(this)">Copy</button></label><textarea rows="2" readonly>{html.escape(title.strip())}</textarea>
 <label>Description <button onclick="cp(this)">Copy</button></label><textarea rows="8" readonly>{html.escape(desc.strip())}</textarea>
 </section>""")
