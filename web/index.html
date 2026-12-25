@@ -1273,10 +1273,14 @@ function showExtra() {
   return false;
 }
 // calls the map zooms to: the active ones; with fewer than 3 active, those plus the 5 newest calls
+// road-feed items (CHART, DelDOT, TomTom, HERE, slowdowns) more than 3 hours old stay on the board but drop out of
+// the tour, even while the agency still lists them (a road closed all day doesn't need a zoom every rotation)
+const FEED_SRC = new Set(['CHART', 'TomTom', 'HERE', 'Speeds']), FEED_TOUR_HOURS = 3;
+const oldFeed = i => FEED_SRC.has(i.source) && Date.now() / 1000 - (i.first_called || 0) > FEED_TOUR_HOURS * 3600;
 function tourCalls() {
-  const live = incidents.filter(i => i.phase !== 'cleared' && i.phase !== 'under_control');
+  const live = incidents.filter(i => i.phase !== 'cleared' && i.phase !== 'under_control' && !oldFeed(i));
   if (live.length >= 3) return live;
-  const newest = new Set(incidents.filter(i => !live.includes(i))
+  const newest = new Set(incidents.filter(i => !live.includes(i) && !oldFeed(i))
     .sort((a, b) => (b.first_called || 0) - (a.first_called || 0)).slice(0, 5));
   return incidents.filter(i => live.includes(i) || newest.has(i));
 }
