@@ -927,6 +927,76 @@ class BlueskyFeed(_Poller):
         return out
 
 
+class CivicAlertFeed(_Poller):
+    """Town and county "Alert Center" notices (road closures, emergencies) from government websites built
+    on CivicPlus, which all publish the same RSS feed. Follows each site's robots.txt and crawl delay."""
+    every = 300
+    UA = "DelmarvaIncidentsNow/1.0 (live incident map)"
+    SITES = [  # (name, base address, county); sites without an Alert Center feed are skipped on their own
+        ("Town of Easton", "https://eastonmd.gov", "Talbot"),
+        ("Talbot County", "https://talbotcountymd.gov", "Talbot"),
+        ("Queen Anne's County", "https://www.qac.org", "Queen Anne's"),
+        ("Caroline County", "https://www.carolinemd.org", "Caroline"),
+        ("Dorchester County", "https://dorchestercountymd.com", "Dorchester"),
+        ("City of Cambridge", "https://www.choosecambridge.com", "Dorchester"),
+        ("Kent County", "https://www.kentcounty.com", "Kent"),
+        ("Wicomico County", "https://www.wicomicocounty.org", "Wicomico"),
+        ("Town of Denton", "https://www.dentonmaryland.com", "Caroline"),
+        ("Town of Centreville", "https://www.townofcentreville.org", "Queen Anne's"),
+        ("Town of Chestertown", "https://www.chestertown.com", "Kent"),
+        ("Town of St. Michaels", "https://stmichaelsmd.gov", "Talbot"),
+    ]
+
+    def __init__(self):
+        super().__init__()
+        self.allowed: dict[str, tuple[float, bool]] = {}
+
+    async def _ok(self, c, base: str) -> bool:
+        import urllib.robotparser
+        got = self.allowed.get(base)
+        if got and time.time() - got[0] < 86400:
+            return got[1]
+        ok = False
+        try:
+            r = await c.get(base + "/robots.txt")
+            rp = urllib.robotparser.RobotFileParser()
+            rp.parse(r.text.splitlines() if r.status_code == 200 else [])
+            ok = rp.can_fetch(self.UA, base + "/RSSFeed.aspx?ModID=63&CID=All-0")
+        except Exception:
+            ok = False
+        self.allowed[base] = (time.time(), ok)
+        return ok
+
+    async def fetch(self) -> list[Report]:
+        import html as _html
+        import email.utils
+        out = []
+        async with httpx.AsyncClient(timeout=20, follow_redirects=True, headers={"User-Agent": self.UA}) as c:
+            for name, base, county in self.SITES:
+                try:
+                    if not await self._ok(c, base):
+                        continue
+                    r = await c.get(base + "/RSSFeed.aspx?ModID=63&CID=All-0")
+                    if r.status_code != 200 or "<rss" not in r.text[:500]:
+                        self.allowed[base] = (time.time(), False)        # no Alert Center here
+                        continue
+                    for item in re.findall(r"(?s)<item>(.*?)</item>", r.text):
+                        g = lambda tag: _html.unescape(re.sub(r"<!\[CDATA\[|\]\]>", "", (re.search(
+                            rf"(?s)<{tag}>(.*?)</{tag}>", item) or [None, ""])[1])).strip()
+                        title, desc = g("title"), re.sub(r"<[^>]+>", " ", g("description"))
+                        when = g("pubDate")
+                        ts = email.utils.parsedate_to_datetime(when).timestamp() if when else time.time()
+                        if time.time() - ts > 24 * 3600:
+                            continue
+                        link = g("link") or base + "/AlertCenter.aspx"
+                        out.append(Report("Alert", name, re.sub(r"\s+", " ", f"{title}: {desc}")[:900],
+                                          url=link, county=county, posted_at=ts, key=f"civic:{link}:{title}"))
+                except Exception as e:
+                    log.debug("Alert Center %s: %s", base, e)
+                await asyncio.sleep(10)                                   # crawl delay
+        return out
+
+
 class AlertMailFeed(_Poller):
     """County emergency alerts (Everbridge "Citizen Alert" and similar) that arrive by email in the map's
     mailbox. Reads only messages from the alert senders, read-only (nothing is marked read, moved or
@@ -1061,6 +1131,8 @@ def build_feeds(cfg: dict) -> list:
     if here_key and (feeds_cfg.get("here_crashes") or {}).get("enabled", True):
         hc = feeds_cfg.get("here_crashes") or {}
         out.append(HereCrashFeed(here_key, hc.get("every_minutes", 20), hc.get("daily_cap", HereCrashFeed.DAILY_CAP)))
+    if (feeds_cfg.get("alert_centers") or {}).get("enabled", True):
+        out.append(CivicAlertFeed())                   # town/county Alert Center notices (Easton, etc.)
     mail_user, mail_pass = os.environ.get("ALERT_MAIL_USER", ""), os.environ.get("ALERT_MAIL_PASSWORD", "")
     if mail_user and mail_pass:                        # county alert emails (Talbot Citizen Alert, etc.)
         out.append(AlertMailFeed(mail_user, mail_pass))
