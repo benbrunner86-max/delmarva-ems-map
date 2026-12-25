@@ -1319,10 +1319,14 @@ function schedule() {
   rotateTimer = setTimeout(step, secs * 1000);
 }
 
+let siCredit = false;                       // ScannerIntel's terms: credit them when their calls are shown
 const everShown = new Set();               // calls this page has had on the board (a brand-new call flashes only once)
 function apply(snapshot, newFocus) {
   const hadFocus = focusId;
   const wasShown = id => everShown.has(id);
+  if (!siCredit && snapshot.some(i => i.source === 'ScannerIntel' || (i.reports || []).some(r => r.source === 'ScannerIntel'))) {
+    siCredit = true; map.attributionControl.addAttribution('Some scanner calls: ScannerIntel');
+  }
   const cutoff = Date.now() / 1000 - 24 * 3600;     // calls of the last 24 hours, newest first
   incidents = snapshot.filter(i => i.phase !== 'cleared' || (i.cleared_at || 0) >= cutoff || (i.first_called || 0) >= cutoff)
                       .sort((a, b) => (b.first_called || 0) - (a.first_called || 0));

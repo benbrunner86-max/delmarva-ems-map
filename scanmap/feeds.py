@@ -997,6 +997,91 @@ class CivicAlertFeed(_Poller):
         return out
 
 
+class ScannerIntelFeed(_Poller):
+    """Calls ScannerIntel has already transcribed from scanner feeds covering Delmarva counties
+    (api.scannerintel.com, free tier: 250 events a day, 10-minute delay; their terms allow public display
+    with attribution). Only the feeds for covered counties are asked for, and only events newer than the
+    last one seen, so the daily allowance isn't spent on other states."""
+    every = 180
+    API = "https://api.scannerintel.com/v1"
+
+    def __init__(self, key: str):
+        super().__init__()
+        self.key = key
+        self.feeds: dict[str, dict] = {}         # feed_id -> {"name", "county"}
+        self.feeds_at = 0.0
+        self.since: dict[str, str] = {}
+        self.blocked_until = 0.0
+        from .places import TOWNS
+        self.towns = sorted(((t, c) for c, ts in TOWNS.items() for t in ts if len(t) >= 5), key=lambda tc: -len(tc[0]))
+
+    def _county(self, text: str, state: str) -> str:
+        t = text.replace("’", "'")
+        for c in COUNTIES:
+            name = c.replace(" (DE)", "")
+            if re.search(rf"\b{re.escape(name)}\b", t, re.I):
+                if name == "Kent":
+                    return "Kent (DE)" if state == "DE" or re.search(r"\b(Delaware|DE|Dover)\b", t) else "Kent"
+                return c
+        for town, c in self.towns:
+            if re.search(rf"\b{re.escape(town)}\b", t, re.I):
+                return c
+        return ""
+
+    async def _load_feeds(self, c):
+        found = {}
+        for st in ("MD", "DE", "VA"):
+            r = await c.get(f"{self.API}/feeds", params={"state": st})
+            if r.status_code != 200:
+                log.warning("ScannerIntel feeds %s: HTTP %s %s", st, r.status_code, r.text[:120])
+                continue
+            data = r.json()
+            for f in (data.get("feeds") if isinstance(data, dict) else data) or []:
+                fid = f.get("id") or f.get("feed_id")
+                text = " ".join(str(f.get(k) or "") for k in ("name", "agency", "county", "description", "location", "city"))
+                county = self._county(text, st)
+                if fid and county:
+                    found[fid] = {"name": f.get("name") or fid, "county": county}
+        self.feeds, self.feeds_at = found, time.time()
+        log.info("ScannerIntel: %d feeds cover Delmarva counties: %s", len(found),
+                 ", ".join(f"{v['name']} ({v['county']})" for v in found.values())[:400])
+
+    async def fetch(self) -> list[Report]:
+        if time.time() < self.blocked_until:
+            return []
+        out = []
+        async with httpx.AsyncClient(timeout=25, headers={"Authorization": f"Bearer {self.key}",
+                                                         "User-Agent": "DelmarvaIncidentsNow/1.0"}) as c:
+            if not self.feeds_at or time.time() - self.feeds_at > 6 * 3600:
+                await self._load_feeds(c)
+            start = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 20 * 60))   # just the last few calls at start
+            for fid, f in self.feeds.items():
+                r = await c.get(f"{self.API}/events", params={"feed_id": fid, "since": self.since.get(fid, start),
+                                                              "limit": 50})
+                if r.status_code == 429:                       # daily allowance used up: wait for midnight UTC
+                    now = time.time()
+                    self.blocked_until = now - now % 86400 + 86400 + 60
+                    log.warning("ScannerIntel: daily allowance used up; back after midnight UTC")
+                    break
+                if r.status_code != 200:
+                    log.warning("ScannerIntel events %s: HTTP %s", fid, r.status_code)
+                    continue
+                data = r.json()
+                for e in (data.get("events") or data.get("data") or []) if isinstance(data, dict) else data:
+                    ts = e.get("timestamp") or e.get("created_at")
+                    if ts and ts > self.since.get(fid, ""):
+                        self.since[fid] = ts
+                    kind = str(e.get("incident_type") or "incident").replace("_", " ")
+                    parts = [kind.capitalize(), e.get("narrative") or "",
+                             f"Location: {e['location_raw']}" if e.get("location_raw") else "",
+                             f"Units: {', '.join(e['units'])}" if e.get("units") else ""]
+                    out.append(Report("ScannerIntel", f"ScannerIntel · {f['name']}", ". ".join(p for p in parts if p)[:900],
+                                      county=f["county"], lat=e.get("lat"), lon=e.get("lng"), posted_at=_ts(ts),
+                                      key=f"si:{e.get('id')}"))
+                await asyncio.sleep(1)
+        return out
+
+
 class AlertMailFeed(_Poller):
     """County emergency alerts (Everbridge "Citizen Alert" and similar) that arrive by email in the map's
     mailbox. Reads only messages from the alert senders, read-only (nothing is marked read, moved or
@@ -1133,6 +1218,9 @@ def build_feeds(cfg: dict) -> list:
         out.append(HereCrashFeed(here_key, hc.get("every_minutes", 20), hc.get("daily_cap", HereCrashFeed.DAILY_CAP)))
     if (feeds_cfg.get("alert_centers") or {}).get("enabled", True):
         out.append(CivicAlertFeed())                   # town/county Alert Center notices (Easton, etc.)
+    si_key = os.environ.get("SCANNERINTEL_API_KEY", "")
+    if si_key and (feeds_cfg.get("scannerintel") or {}).get("enabled", True):
+        out.append(ScannerIntelFeed(si_key))           # transcribed scanner calls (ScannerIntel API)
     mail_user, mail_pass = os.environ.get("ALERT_MAIL_USER", ""), os.environ.get("ALERT_MAIL_PASSWORD", "")
     if mail_user and mail_pass:                        # county alert emails (Talbot Citizen Alert, etc.)
         out.append(AlertMailFeed(mail_user, mail_pass))
