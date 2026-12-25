@@ -238,6 +238,9 @@ html.fit169 #cam p{font-size:15px}
 .radarBadge{display:none;background:#0b1726ee;border:1px solid var(--line);border-radius:8px;padding:6px 12px;color:var(--ink);font:600 15px Outfit,sans-serif}
 .radarBadge b{color:#7fd4ff}
 #map.radar-show .radarBadge{display:block}
+/* radar loop and wind maps: nothing else on the map but the radar or the wind numbers (and town names during radar) */
+#map.radar-show .leaflet-popup,#map.wind-show .leaflet-popup,#map.radar-show .leaflet-tooltip,#map.wind-show .leaflet-tooltip,
+#map.radar-show .rw,#map.wind-show .rw,#map.radar-show .cty,#map.radar-show .pw,#map.wind-show .pw{display:none}
 /* map labels */
 .lbl{white-space:nowrap;pointer-events:none;transform:translate(-50%,-50%);text-shadow:0 0 3px #000,0 0 6px #000}
 .lbl.town{color:#f1f6fb;font:600 12px Inter,sans-serif}
@@ -855,6 +858,7 @@ function drawWind(kind) {
 }
 function windShow() {
   camHide();
+  map.closePopup();
   radarMode = 'wind'; windLast = Date.now();
   clearTimeout(rotateTimer);
   if (ring) { map.removeLayer(ring); ring = null; }
