@@ -76,6 +76,18 @@ def _near_town(lat, lon, fallback):
     return best[1] if best and best[0] < 12 else fallback
 
 
+def _mph(q: dict | None) -> float | None:
+    """An NWS speed value in mph, whatever unit the station reported it in."""
+    if not q or q.get("value") is None:
+        return None
+    v, u = float(q["value"]), str(q.get("unitCode", "km_h-1"))
+    if "m_s-1" in u:
+        return v * MS_TO_MPH
+    if u.endswith(":kn") or "knot" in u:
+        return v * 1.15078
+    return v * KMH_TO_MPH
+
+
 def _age_s(ts: str) -> float:
     try:
         return (datetime.now(timezone.utc) - datetime.fromisoformat(ts.replace("Z", "+00:00"))).total_seconds()
@@ -88,14 +100,21 @@ class Winds:
         self.stations: list[dict] = []           # NWS stations on Delmarva
         self.found_at = 0.0
 
+    CACHE = Path.home() / "wind_stations.json"
+
     async def _find_stations(self, c: httpx.AsyncClient):
         if self.stations and time.time() - self.found_at < 24 * 3600:
             return
+        if not self.stations:
+            try:                                 # last good list, so a slow NWS at startup doesn't blank the map
+                self.stations = json.loads(self.CACHE.read_text())
+            except Exception:
+                pass
         out = []
         for st in ("MD", "DE", "VA"):
             url = f"https://api.weather.gov/stations?state={st}&limit=500"
             for _ in range(4):                       # follow pages
-                r = await c.get(url)
+                r = await c.get(url, timeout=45)
                 if r.status_code != 200:
                     break
                 j = r.json()
@@ -116,6 +135,10 @@ class Winds:
                 thin.append(s)
         if thin:
             self.stations, self.found_at = thin, time.time()
+            try:
+                self.CACHE.write_text(json.dumps(thin))
+            except Exception:
+                pass
             log.info("wind stations: %d NWS stations on Delmarva, %d used (about %d km apart)", len(out), len(thin), SPACING_KM)
 
     async def _nws(self, c, s) -> dict | None:
@@ -127,14 +150,14 @@ class Winds:
         if not obs:
             return None
         now = obs[0]
-        spd = (now.get("windSpeed") or {}).get("value")
+        spd = _mph(now.get("windSpeed"))
         if spd is None:
             return None
-        gusts = [(o.get("windGust") or {}).get("value") for o in obs if _age_s(o.get("timestamp") or "") < 3600]
+        gusts = [_mph(o.get("windGust")) for o in obs if _age_s(o.get("timestamp") or "") < 3600]
         gusts = [g for g in gusts if g is not None]
         return {"town": AIRPORT_TOWN.get(s["id"]) or _near_town(s["lat"], s["lon"], s["name"]), "station": s["id"], "src": "NWS",
-                "lat": s["lat"], "lon": s["lon"], "mph": round(spd * KMH_TO_MPH),
-                "gust": round(max(gusts) * KMH_TO_MPH) if gusts else None,
+                "lat": s["lat"], "lon": s["lon"], "mph": round(spd),
+                "gust": round(max(gusts)) if gusts else None,
                 "dir": (now.get("windDirection") or {}).get("value"), "time": now.get("timestamp")}
 
     async def _coops(self, c, sid) -> dict | None:
@@ -180,6 +203,15 @@ class Winds:
                         out.append(w)
                 except Exception as e:
                     log.debug("wind coops %s: %s", sid, e)
+        # drop broken sensors: sustained wind above its own gust, or far above every other station
+        if out:
+            sp = sorted(w["mph"] for w in out)
+            med = sp[len(sp) // 2]
+            bad = [w for w in out if (w["gust"] is not None and w["mph"] > w["gust"] + 5)
+                   or w["mph"] > max(45, 2.5 * med + 15)]
+            for w in bad:
+                log.info("wind: ignoring %s %s (%s mph, gust %s, typical %s)", w["station"], w["town"], w["mph"], w["gust"], med)
+            out = [w for w in out if w not in bad]
         # two stations within ~6 km: keep the one with a gust reading (or the stronger wind)
         out.sort(key=lambda w: (w["gust"] is None, -(w["gust"] or w["mph"])))
         kept = []
