@@ -821,12 +821,24 @@ const WIND_EVENTS = /^(Wind Advisory|Lake Wind Advisory|Brisk Wind Advisory|High
 const windy = () => winds.length > 0 && ((lastCond && lastCond.alerts) || []).some(a => WIND_EVENTS.test(a.event || '') && !/Wind Chill/.test(a.event || ''));
 const windColor = v => v >= 58 ? '#ff3df2' : v >= 46 ? '#ff2b2b' : v >= 39 ? '#ff7a1a' : v >= 30 ? '#ffd23f' : v >= 20 ? '#9be15d' : '#7fd3ff';
 const compass = d => d == null ? '' : ['N','NE','E','SE','S','SW','W','NW'][Math.round(d / 45) % 8];
+// wind speeds: one reading per county seat, from the nearest station (within 30 km), shown at the seat
+const SEATS = [['Elkton',39.607,-75.833],['Chestertown',39.209,-76.067],['Centreville',39.042,-76.066],
+  ['Dover',39.158,-75.524],['Denton',38.885,-75.827],['Easton',38.774,-76.076],['Cambridge',38.563,-76.078],
+  ['Georgetown',38.690,-75.385],['Salisbury',38.361,-75.599],['Princess Anne',38.203,-75.692],
+  ['Snow Hill',38.177,-75.392],['Accomac',37.719,-75.666],['Eastville',37.352,-75.945]];
+function seatWinds() {
+  const km = (a, b, c, d) => Math.hypot((a - c) * 111, (b - d) * 87);
+  return SEATS.map(([town, lat, lon]) => {
+    const best = winds.filter(w => w.mph != null).map(w => [km(lat, lon, w.lat, w.lon), w]).sort((x, y) => x[0] - y[0])[0];
+    return best && best[0] <= 30 ? {...best[1], town, lat, lon} : null;
+  }).filter(Boolean);
+}
 function drawWind(kind) {
   windLayer.clearLayers();
   const gust = kind === 'gust';
   // labels: direction then number (SE21); where two would overlap, both shrink and are nudged apart
   const items = [];
-  for (const w of winds) {
+  for (const w of (gust ? winds : seatWinds())) {
     const v = gust ? w.gust : w.mph;
     if (v == null) continue;
     const dir = !gust ? compass(w.dir) : '';
@@ -855,7 +867,7 @@ function drawWind(kind) {
   }
   const box = document.getElementById('windBox');
   const t = winds.map(w => w.time).filter(Boolean).sort().pop();
-  box.innerHTML = `<b>${gust ? 'Peak wind gusts, last hour' : 'Reported wind speeds'}</b><span>mph · NWS airport &amp; weather stations, NOAA tide stations${t ? ' · as of ' + new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York'}) : ''}</span>`;
+  box.innerHTML = `<b>${gust ? 'Peak wind gusts, last hour' : 'Wind speeds at the county seats'}</b><span>mph · NWS airport &amp; weather stations, NOAA tide stations${t ? ' · as of ' + new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York'}) : ''}</span>`;
   box.classList.add('show');
   document.getElementById('rotateInfo').textContent = gust ? 'Wind gusts' : 'Wind speeds';
 }
