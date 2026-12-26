@@ -763,6 +763,13 @@ def run_log_town(rec: dict, default_county: str, site_state: str = "") -> tuple[
     return "", default_county
 
 
+# fire companies' true home towns, where the automatic search guessed wrong
+RUN_LOG_HOME = {
+    "hurlockvfc.org": ("Dorchester", "MD", "Hurlock"),        # was filed as Chester, Queen Anne's
+    "evfd75.com": ("Sussex", "DE", "Ellendale"),              # was filed as Milton, Dorchester
+}
+
+
 class RunLogFeed(_Poller):
     """A fire company's public 'Live Run Log' page: date/time, nature, location and address of each call,
     with a map pin on each call's detail page. Medical calls on these pages list only the town."""
@@ -771,6 +778,9 @@ class RunLogFeed(_Poller):
     def __init__(self, name: str, url: str, county: str, max_age_minutes: int = 120, state: str = "",
                  town: str = ""):
         super().__init__()
+        host = re.sub(r"^https?://(www\.)?", "", url).split("/")[0].lower()
+        if host in RUN_LOG_HOME:                  # sites the automatic search filed under the wrong town
+            county, state, town = RUN_LOG_HOME[host]
         self.town = town                      # the company's home town: where a call with no town goes
         from .places import fix_county
         fixed = fix_county(town, county) if town else county     # a site filed under the wrong county
