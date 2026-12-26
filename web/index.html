@@ -600,7 +600,7 @@ const WX_COLORS = {
   'Hurricane Force Wind Warning':'#cd5c5c', 'Hurricane Force Wind Watch':'#9932cc',
   'High Wind Warning':'#daa520', 'High Wind Watch':'#b8860b',
   'Winter Storm Warning':'#ff69b4', 'Winter Storm Watch':'#4682b4',
-  'Blizzard Warning':'#ff4500', 'Ice Storm Warning':'#8b008b',
+  'Blizzard Warning':'#ff4500', 'Blizzard Watch':'#adff2f', 'Ice Storm Warning':'#8b008b',
   'Lake Effect Snow Warning':'#008b8b',
   'Extreme Cold Warning':'#0000ff', 'Extreme Cold Watch':'#5f9ea0',
   'Wind Chill Warning':'#b0c4de', 'Wind Chill Watch':'#5f9ea0',
@@ -620,9 +620,9 @@ const WX_COLORS = {
   'Cold Weather Advisory':'#afeeee', 'Wind Chill Advisory':'#afeeee', 'High Surf Advisory':'#ba55d3',
   'Low Water Advisory':'#a52a2a', 'Air Stagnation Advisory':'#808080', 'Ashfall Advisory':'#696969',
 };
-// tropical and flood watches are always drawn, listed and toured, like warnings
-const bigWatch = a => a.kind === 'watch' && /^(Hurricane|Tropical Storm|Storm Surge|Typhoon|Flood|Flash Flood|Coastal Flood) Watch$/.test(a.event || '');
-const shownAlways = a => a.kind === 'warning' || bigWatch(a);
+// tropical, flood and blizzard watches, and winter weather advisories, are always drawn, listed and toured too
+const bigWatch = a => a.kind === 'watch' && /^(Hurricane|Tropical Storm|Storm Surge|Typhoon|Flood|Flash Flood|Coastal Flood|Blizzard) Watch$/.test(a.event || '');
+const shownAlways = a => a.kind === 'warning' || bigWatch(a) || a.event === 'Winter Weather Advisory';
 const wxColor = a => WX_COLORS[a.event] || (a.kind === 'warning' ? '#ff3b3b' : a.kind === 'watch' ? '#ffd23f' : '#9ad0ff');
 // dark text on light badges, white text on dark ones
 const inkOn = hex => { const n = parseInt(hex.slice(1), 16), r = n >> 16, g = n >> 8 & 255, b = n & 255;
@@ -817,7 +817,9 @@ map.createPane('windPane').style.zIndex = 650;
 const windLayer = L.layerGroup().addTo(map);
 // only while a wind warning, watch or advisory is in effect (High Wind, Wind Advisory, Extreme Wind,
 // Gale/Storm and Hurricane Force Wind for the waters, Hurricane and Tropical Storm)
-const WIND_EVENTS = /\bWind\b|Gale|^Storm Warning|Hurricane|Tropical Storm/;
+// wind & gust maps only while one of these is in effect (wind/gale advisories, watches and warnings,
+// and hurricane or tropical storm watches and warnings)
+const WIND_EVENTS = /^(Wind Advisory|Lake Wind Advisory|Brisk Wind Advisory|High Wind (Watch|Warning)|Extreme Wind Warning|Gale (Watch|Warning)|Storm (Watch|Warning)|Hurricane Force Wind (Watch|Warning)|Hurricane (Watch|Warning)|Tropical Storm (Watch|Warning))$/;
 const windy = () => winds.length > 0 && ((lastCond && lastCond.alerts) || []).some(a => WIND_EVENTS.test(a.event || '') && !/Wind Chill/.test(a.event || ''));
 const windColor = v => v >= 58 ? '#ff3df2' : v >= 46 ? '#ff2b2b' : v >= 39 ? '#ff7a1a' : v >= 30 ? '#ffd23f' : v >= 20 ? '#9be15d' : '#7fd3ff';
 const compass = d => d == null ? '' : ['N','NE','E','SE','S','SW','W','NW'][Math.round(d / 45) % 8];
