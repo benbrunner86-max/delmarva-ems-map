@@ -807,18 +807,16 @@ setInterval(() => { refreshRadar(); if (!radarMode) radarFrame(radarFrames.lengt
 setInterval(() => { if (!radarMode && Date.now() - radarLast >= RADAR_EVERY) radarShow(); }, 5000);
 
 // ---------- wind maps ----------
-// While a wind warning, watch or advisory is in effect, every 15 minutes the map pulls back to the
-// whole peninsula for 30 seconds of reported wind speeds, then 30 seconds of gusts. It works like the
+// Every 15 minutes the map pulls back to the whole peninsula for 30 seconds of reported wind speeds;
+// while a wind/gale or tropical alert is in effect, 30 seconds of gusts follow. It works like the
 // radar show (a new call ends it early).
 const pageStart = Date.now();
 const WIND_TRIGGER = 30, WIND_EVERY = 15 * 60e3, WIND_SECS = 30e3;
 let winds = [], windLast = Date.now() - WIND_EVERY + 60e3;
 map.createPane('windPane').style.zIndex = 650;
 const windLayer = L.layerGroup().addTo(map);
-// only while a wind warning, watch or advisory is in effect (High Wind, Wind Advisory, Extreme Wind,
-// Gale/Storm and Hurricane Force Wind for the waters, Hurricane and Tropical Storm)
-// wind & gust maps only while one of these is in effect (wind/gale advisories, watches and warnings,
-// and hurricane or tropical storm watches and warnings)
+// the gust map only while one of these is in effect (wind/gale advisories, watches and warnings,
+// and hurricane or tropical storm watches and warnings); wind speeds show either way
 const WIND_EVENTS = /^(Wind Advisory|Lake Wind Advisory|Brisk Wind Advisory|High Wind (Watch|Warning)|Extreme Wind Warning|Gale (Watch|Warning)|Storm (Watch|Warning)|Hurricane Force Wind (Watch|Warning)|Hurricane (Watch|Warning)|Tropical Storm (Watch|Warning))$/;
 const windy = () => winds.length > 0 && ((lastCond && lastCond.alerts) || []).some(a => WIND_EVENTS.test(a.event || '') && !/Wind Chill/.test(a.event || ''));
 const windColor = v => v >= 58 ? '#ff3df2' : v >= 46 ? '#ff2b2b' : v >= 39 ? '#ff7a1a' : v >= 30 ? '#ffd23f' : v >= 20 ? '#9be15d' : '#7fd3ff';
@@ -873,10 +871,14 @@ function windShow() {
   mapEl.classList.add('wind-show');
   setTimeout(() => radarMode === 'wind' && drawWind('speed'), 1700);       // once the zoom-out has landed
   document.getElementById('rotateInfo').textContent = 'Wind speeds';
-  radarEndTimer = setTimeout(() => { drawWind('gust'); radarEndTimer = setTimeout(() => { radarStop.windDone = true; radarDone(); }, WIND_SECS); }, WIND_SECS);
+  const withGusts = windy();
+  radarEndTimer = setTimeout(() => {
+    if (!withGusts) { radarStop.windDone = true; radarDone(); return; }       // no wind alert: speeds only
+    drawWind('gust'); radarEndTimer = setTimeout(() => { radarStop.windDone = true; radarDone(); }, WIND_SECS);
+  }, WIND_SECS);
 }
 function windClear() { windLayer.clearLayers(); document.getElementById('windBox')?.classList.remove('show'); map.getPane('shieldPane').style.display = ''; mapEl.classList.remove('wind-show'); }
-setInterval(() => { if (!radarMode && windy() && Date.now() - windLast >= WIND_EVERY && Date.now() - radarLast > 20e3) windShow(); }, 5000);
+setInterval(() => { if (!radarMode && winds.length > 0 && Date.now() - windLast >= WIND_EVERY && Date.now() - radarLast > 20e3) windShow(); }, 5000);
 
 // ---------- bottom crawl ----------
 const fmtEnd = t => t ? new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York', weekday:'short'}) : '';
