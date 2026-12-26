@@ -132,9 +132,12 @@ def sample():
     return seats, alerts
 
 
-def today_parts(seat):
+def today_parts(seat, now):
     """(today's daytime period or None, tonight's period)"""
     p = seat["periods"]
+    # before 6 a.m. the NWS list still starts with the night that's ending ("Overnight"); today comes next
+    if len(p) > 1 and not p[0]["isDaytime"] and p[1]["isDaytime"] and p[1]["startTime"][:10] == now.date().isoformat():
+        p = p[1:]
     if p and p[0]["isDaytime"]:
         return p[0], p[1] if len(p) > 1 else None
     return None, p[0] if p else None
@@ -201,7 +204,7 @@ def short_counties(cs):
 def build_story(seats, alerts, state, now):
     rows = []
     for s in seats:
-        d, n = today_parts(s)
+        d, n = today_parts(s, now)
         rows.append({"name": s["name"], "county": s["county"], "lat": s["lat"], "lon": s["lon"],
                      "hi": d["temperature"] if d else None, "lo": n["temperature"] if n else None,
                      "fc": nice((d or n or {}).get("shortForecast", "")), "fc_night": nice((n or {}).get("shortForecast", "")),
