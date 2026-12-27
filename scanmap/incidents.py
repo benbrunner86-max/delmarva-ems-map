@@ -51,6 +51,15 @@ def title_text(nature: str) -> str:
     return NO_DETAILS if _VAGUE.fullmatch(" ".join(re.findall(r"[A-Za-z]+", nature))) else nature
 
 
+def clean_details(text: str) -> str:
+    """The line under the title, without a leading "Nature Withheld" (the title already says so)."""
+    text = spell_out(text).strip()
+    m = re.match(r"(.+?)(?:, | at (?=[A-Z0-9])|$)", text)
+    if m and _VAGUE.fullmatch(" ".join(re.findall(r"[A-Za-z]+", m.group(1)))):
+        text = text[m.end():].strip(" ,")
+    return text
+
+
 def is_vague(nature: str) -> bool:
     return title_text(nature) == NO_DETAILS
 
@@ -160,13 +169,17 @@ class Incident:
             if category == "fire" and not self.alarm:
                 self.alarm = 1
         if details:
-            self.details = spell_out(details)
+            self.details = clean_details(details)
         return True
+
+    def needs_details(self) -> bool:
+        """Nothing under the title yet, or only the note that a slowdown isn't confirmed."""
+        return not clean_details(self.details) or "Not confirmed" in self.details
 
     def public(self) -> dict:
         d = self._public()
         for k in ("nature", "details", "label"):
-            d[k] = spell_out(d[k]) if k == "details" else title_text(d[k])
+            d[k] = clean_details(d[k]) if k == "details" else title_text(d[k])
         d["reports"] = [{**e, **{k: spell_out(e[k]) for k in ("text", "details") if isinstance(e.get(k), str)}}
                         if isinstance(e, dict) else e for e in d["reports"]]
         return d
@@ -276,7 +289,7 @@ class IncidentBoard:
             for rec in self.history.values():
                 for k in ("nature", "details", "label"):
                     if rec.get(k):
-                        rec[k] = spell_out(rec[k]) if k == "details" else title_text(rec[k])
+                        rec[k] = clean_details(rec[k]) if k == "details" else title_text(rec[k])
                 # a crash report already attached to a call with no details says what it is
                 if is_vague(rec.get("nature", "")) and any(str(e.get("text", "")).startswith("Crash (traffic report)")
                                                            for e in rec.get("reports") or []):
@@ -375,6 +388,8 @@ class IncidentBoard:
             return
         if rep.official:                                 # neighbors' posts don't confirm anything
             inc.confirm(nature, category)
+            if inc.needs_details() and rep.source not in ("CHART", "Speeds") and (summary or rep.text):
+                inc.details = clean_details(summary or rep.text[:140])
         if rep.source == "CHART":
             if rep.key and rep.key != inc.chart_key and rep.key not in inc.extra_keys:
                 if inc.chart_key:
@@ -396,6 +411,19 @@ class IncidentBoard:
         elif rep.source == "CHART":
             inc.last_heard = time.time()        # CHART still listing the incident means it is still there
         await self.on_change(self.snapshot(), focus=None)
+
+    async def refresh(self, inc_id: str, **now):
+        """The source of a call has newer facts: the lines in its pop-up follow (details, place, lanes)."""
+        inc = self.items.get(inc_id)
+        changed = False
+        for k, v in now.items():
+            v = clean_details(v) if k == "details" else v
+            if inc and v and getattr(inc, k) != v:
+                setattr(inc, k, v)
+                changed = True
+        if changed:
+            inc.last_heard = time.time()
+            await self.on_change(self.snapshot(), focus=None)
 
     def similar(self, county: str, town: str, category: str, ts: float, window: float = 1800, nature: str = ""):
         """An open incident that is probably the same event (same county + town + kind, close in time).
@@ -481,7 +509,7 @@ class IncidentBoard:
                     if getattr(inc, k) and not getattr(i, k):
                         setattr(i, k, getattr(inc, k))
                 if i.precision != "street" and inc.precision == "street":
-                    i.lat, i.lon, i.precision = inc.lat, inc.lon, inc.precision
+                    i.lat, i.lon, i.precision, i.geo_tried = inc.lat, inc.lon, inc.precision, False
                 link(i)
                 i.last_heard = time.time()
                 await self.on_change(self.snapshot(), focus=i.id)
@@ -508,7 +536,7 @@ class IncidentBoard:
 
     async def add(self, inc: Incident, transcript: str):
         now_ts = time.time()
-        inc.nature, inc.details = title_text(inc.nature), spell_out(inc.details)
+        inc.nature, inc.details = title_text(inc.nature), clean_details(inc.details)
         if inc.category in ("other", "") and is_safety_notice(inc.nature, inc.details):
             inc.category = "safety"
         if inc.chart_key and inc.chart_key in self.removed_keys:
@@ -535,6 +563,8 @@ class IncidentBoard:
                     setattr(dup, k, getattr(inc, k))
             dup.first_called = min(dup.first_called, inc.first_called)
             named = dup.confirm(inc.nature, inc.category)
+            if inc.source != "Speeds" and dup.needs_details() and inc.details:
+                dup.details = inc.details
             entry = {"source": inc.source, "author": inc.source, "text": (inc.nature + (": " + inc.details if inc.details else ""))[:140],
                      "url": "", "official": True, "time": local_time(inc.first_called)}
             seen_before = any(e.get("text") == entry["text"] for e in dup.reports)
@@ -590,7 +620,11 @@ class IncidentBoard:
             if info.get(k):
                 if k == "nature" and title_text(info[k]) == NO_DETAILS:
                     continue                             # an update that says nothing never replaces a real title
-                setattr(inc, k, info[k])
+                v = clean_details(info[k]) if k == "details" else info[k]
+                if v:
+                    setattr(inc, k, v)
+        if info.get("street") and not inc.street:
+            inc.street = info["street"]
         try:
             a = int(info.get("alarm") or 0)
         except (TypeError, ValueError):

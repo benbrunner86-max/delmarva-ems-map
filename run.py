@@ -197,10 +197,10 @@ async def handle_call(rep: Report, board: IncidentBoard, geocoder: Geocoder):
     under = any(w in text.lower() for w in UNDER_CONTROL)
     if existing:
         # the run log / calls page lists the same call again on every check: only a change is news
-        from scanmap.incidents import is_vague, spell_out
+        from scanmap.incidents import clean_details, is_vague
         if is_vague(f.get("nature", "")) and not is_vague(existing.nature) and not under:
             return                                # the old "withheld" listing of a call that has its real title now
-        if spell_out(text[:160]) == spell_out(existing.details or "") and not under:
+        if clean_details(text[:160]) == clean_details(existing.details or "") and not under:
             return
         info = {"details": text[:160], "status": "under_control" if under else "active",
                 "traffic_impact": existing.category == "crash" and any(w in text.lower() for w in ("lane", "road", "blocked", "closed", "tow"))}
@@ -263,7 +263,8 @@ def _chart_parts(rep: Report) -> dict:
     direction = f.get("direction", "")
     direction = "" if direction.lower() in ("none", "") else direction.lower()
     lanes = (rep.lanes or "").strip()
-    bits = [f.get("vehicles", "").rstrip(".")]
+    vehicles = f.get("vehicles", "").rstrip(". ")
+    bits = ["" if re.match(r"0\b", vehicles) else vehicles]          # "0 vehicles involved" only means not known yet
     bits.append(f"{lanes}" if lanes else "no lanes closed")
     if resp:
         bits.append(", ".join(resp) + (" on scene" if f.get("on_scene") else " responding"))
@@ -272,11 +273,24 @@ def _chart_parts(rep: Report) -> dict:
             "details": " · ".join(b for b in bits if b)}
 
 
+def _chart_place(p: dict) -> str:
+    loc_text = p["road"] + (f" {p['direction']}" if p["direction"] else "")
+    return f"{loc_text} at {p['cross']}" if p["cross"] else loc_text + (f" (mile {p['mm']})" if p["mm"] else "")
+
+
 async def handle_chart(rep: Report, board: IncidentBoard):
     p = _chart_parts(rep)
     existing = board.by_chart(rep.key)
     if existing:
         kind = p["type"].lower()
+        if existing.chart_key == rep.key and existing.source == "CHART" and not rep.closed:
+            # the feed's own call: the line under the title, the place and the lanes follow the feed
+            await board.refresh(existing.id, details=p["details"], cross_streets=_chart_place(p),
+                                traffic_note=p["lanes"] or ("Lanes reopened" if existing.traffic_note else ""))
+        if not rep.closed and not p["lanes"] and not (rep.fields or {}).get("lanes_changed"):
+            existing.confirm(p["type"], "fire" if "fire" in kind else "crash" if any(w in kind for w in
+                             ("collision", "crash", "personal injury", "property damage", "fatal")) else "")
+            return await board.on_change(board.snapshot(), focus=None)      # nothing new about lanes to list
         return await board.attach(existing.id, rep, p["lanes"] or "Lanes reopened", p["type"],
                                   "fire" if "fire" in kind else "crash" if any(w in kind for w in
                                   ("collision", "crash", "personal injury", "property damage", "fatal")) else "")
@@ -285,12 +299,11 @@ async def handle_chart(rep: Report, board: IncidentBoard):
     nature = p["type"]
     cat = "fire" if "fire" in nature.lower() else "crash" if any(w in nature.lower() for w in
                                                                   ("collision", "crash", "personal injury", "property damage", "fatal")) else "other"
-    loc_text = p["road"] + (f" {p['direction']}" if p["direction"] else "")
     inc = Incident(county=rep.county, town=rep.county, nature=nature, category=cat,
                    details=p["details"], street=p["road"], lat=float(rep.lat), lon=float(rep.lon),
                    precision="street", first_called=rep.posted_at, traffic_impact=bool(p["lanes"]),
                    traffic_note=p["lanes"], source="CHART", chart_key=rep.key, last_heard=rep.posted_at)
-    inc.cross_streets = f"{loc_text} at {p['cross']}" if p["cross"] else loc_text + (f" (mile {p['mm']})" if p["mm"] else "")
+    inc.cross_streets = _chart_place(p)
     try:
         from scanmap.places import TOWNS
         best = min(((abs(la - inc.lat) + abs(lo - inc.lon), t) for t, (la, lo) in TOWNS.get(rep.county, {}).items()),

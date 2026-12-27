@@ -1095,6 +1095,8 @@ function render() {
       markers.set(i.id, m);
       m._key = key;
     } else if (m._key !== key) { m.setIcon(icon); m._key = key; }
+    const at = m.getLatLng();
+    if (at.lat !== i.lat || at.lng !== i.lon) m.setLatLng([i.lat, i.lon]);      // a better location came in
     m.setPopupContent(popupHtml(i));
   }
   document.getElementById('count').textContent = incidents.length;

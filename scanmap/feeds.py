@@ -48,6 +48,10 @@ class Report:
     fields: dict | None = None   # structured call data (call-for-service pages)
 
 
+def _facts(r) -> dict:
+    return {k: v for k, v in (r.fields or {}).items() if k != "lanes_changed"}
+
+
 def _ts(v) -> float:
     if v is None:
         return time.time()
@@ -137,8 +141,10 @@ class ChartFeed(_Poller):
                     out.append(r)
                 continue
             now_open[key] = r
-            if key not in self.open or self.open[key].lanes != r.lanes:
-                out.append(r)
+            old = self.open.get(key)
+            r.fields["lanes_changed"] = bool(old and old.lanes != r.lanes)
+            if not old or (old.lanes, old.text, _facts(old)) != (r.lanes, r.text, _facts(r)):
+                out.append(r)                      # new, or anything about it changed: lanes, type, vehicles, responders
         # events that dropped out of the feed have ended
         for key, r in self.open.items():
             if key not in now_open:
@@ -191,8 +197,10 @@ class DelDotFeed(_Poller):
                                "vehicles": "", "responders": [], "on_scene": False, "town": town,
                                "impact": str(a.get("impact") or "")})
             now_open[key] = r
-            if key not in self.open or self.open[key].lanes != r.lanes:
-                out.append(r)
+            old = self.open.get(key)
+            r.fields["lanes_changed"] = bool(old and old.lanes != r.lanes)
+            if not old or (old.lanes, old.text, _facts(old)) != (r.lanes, r.text, _facts(r)):
+                out.append(r)                      # new, or anything about it changed: lanes, type, vehicles, responders
         for key, r in self.open.items():                   # advisories that dropped off have ended
             if key not in now_open:
                 r.closed = True
