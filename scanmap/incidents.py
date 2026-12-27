@@ -45,11 +45,21 @@ def trim_site(text: str) -> str:
     return _PAGES.sub("", _SITE.sub("", text or "")).rstrip(" ,|·:-")
 
 
+# calls a family shouldn't learn about from a public map: shown as "Medical Emergency", with no dispatch level.
+# The whole phrase goes ("Bravo Obvious Death" in "Bravo Obvious Death, Main St, Dover"), the place stays.
+_PRIVATE = re.compile(r"[^,:·|]*\b(?:deaths?|deceased|d\.?o\.?a|dead (?:body|person|on arrival)|body found|miscarriages?|still ?birth|pregnan\w*"
+                      r"|child ?birth|suicid\w*|self[- ]harm|(?:by|attempted) hanging|strangulation|sexual(?:ly)? assault\w*|rape)\b[^,:·|]*", re.I)
+
+
+def keep_private(text: str) -> str:
+    return _PRIVATE.sub(lambda m: (" " if m.group(0)[:1] == " " else "") + "Medical Emergency", text)
+
+
 def spell_out(text: str) -> str:
     text = trim_site(text) if _SITE.search(text or "") or _PAGES.search(text or "") else text
     for pat, words in _SPELL_OUT:
         text = pat.sub(words, text or "")
-    return text
+    return keep_private(text)
 
 
 NO_DETAILS = "Incident - no details available"
