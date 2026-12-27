@@ -193,7 +193,8 @@ on the map. Return ONLY a JSON object:
   "action": "attach" | "new" | "ignore",
   "incident_id": "<id of the call it is about, if attach>",
   "summary": "<one short line of what the report adds; no personal names, and don't mention where it came from (no 'Facebook', 'CHART', 'Nextdoor', page names)>",
-  "nature": "<if new: short call type>",
+  "nature": "<if new: short call type; if attach to a call titled 'Incident - no details available' and the
+             report plainly says what happened: that call type; else empty>",
   "category": "medical" | "fire" | "crash" | "safety" | "other",
   "details": "<if new: one short line>",
   "town": "<town if known>",

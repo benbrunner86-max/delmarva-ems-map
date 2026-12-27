@@ -197,7 +197,9 @@ async def handle_call(rep: Report, board: IncidentBoard, geocoder: Geocoder):
     under = any(w in text.lower() for w in UNDER_CONTROL)
     if existing:
         # the run log / calls page lists the same call again on every check: only a change is news
-        from scanmap.incidents import spell_out
+        from scanmap.incidents import is_vague, spell_out
+        if is_vague(f.get("nature", "")) and not is_vague(existing.nature) and not under:
+            return                                # the old "withheld" listing of a call that has its real title now
         if spell_out(text[:160]) == spell_out(existing.details or "") and not under:
             return
         info = {"details": text[:160], "status": "under_control" if under else "active",
@@ -210,7 +212,8 @@ async def handle_call(rep: Report, board: IncidentBoard, geocoder: Geocoder):
         log.info("  county corrected: %s is in %s, not %s", f.get("city"), fixed, rep.county)
         rep.county = fixed
         f["county"] = fixed
-    twin = board.similar(rep.county, f.get("city", ""), _category(nature0 + " " + text), rep.posted_at)
+    twin = board.similar(rep.county, f.get("city", ""), _category(nature0 + " " + text), rep.posted_at,
+                         nature=nature0)
     if twin:                                  # radio already put this call on the map
         twin.chart_key = rep.key
         return await board.update(twin.id, {"details": text[:160]}, text)
@@ -273,7 +276,10 @@ async def handle_chart(rep: Report, board: IncidentBoard):
     p = _chart_parts(rep)
     existing = board.by_chart(rep.key)
     if existing:
-        return await board.attach(existing.id, rep, p["lanes"] or "Lanes reopened")
+        kind = p["type"].lower()
+        return await board.attach(existing.id, rep, p["lanes"] or "Lanes reopened", p["type"],
+                                  "fire" if "fire" in kind else "crash" if any(w in kind for w in
+                                  ("collision", "crash", "personal injury", "property damage", "fatal")) else "")
     if rep.closed or rep.lat is None or rep.lon is None:
         return
     nature = p["type"]
@@ -424,7 +430,8 @@ async def handle_report(rep: Report, board: IncidentBoard, extractor: Extractor,
     info = await extractor.read_report(rep, board.on_map())
     log.info("[%s/%s] %s -> %s", rep.source, rep.author, rep.text[:80].replace("\n", " "), info.get("action"))
     if info.get("action") == "attach" and info.get("incident_id"):
-        await board.attach(info["incident_id"], rep, info.get("summary", ""))
+        await board.attach(info["incident_id"], rep, info.get("summary", ""),
+                           info.get("nature") or "", info.get("category") or "")
     elif info.get("action") == "new":
         if rep.lat and rep.lon:
             loc = {"lat": float(rep.lat), "lon": float(rep.lon), "precision": "street",

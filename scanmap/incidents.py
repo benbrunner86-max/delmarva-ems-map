@@ -51,6 +51,40 @@ def title_text(nature: str) -> str:
     return NO_DETAILS if _VAGUE.fullmatch(" ".join(re.findall(r"[A-Za-z]+", nature))) else nature
 
 
+def is_vague(nature: str) -> bool:
+    return title_text(nature) == NO_DETAILS
+
+
+def says_what(nature: str) -> bool:
+    """The title says what the incident is (not vague, a bare "Incident", or a guess from traffic speeds)."""
+    n = (nature or "").strip().lower()
+    return bool(n) and not is_vague(n) and "possible" not in n and \
+        n not in ("incident", "call", "ems call", "traffic incident", "medical call", "unknown")
+
+
+_SUFFIX = {"street": "st", "road": "rd", "avenue": "ave", "drive": "dr", "lane": "ln", "court": "ct", "circle": "cir",
+           "boulevard": "blvd", "highway": "hwy", "place": "pl", "north": "n", "south": "s", "east": "e", "west": "w"}
+
+
+def _road_key(street: str) -> str:
+    return " ".join(_SUFFIX.get(w, w) for w in re.findall(r"[a-z0-9]+", street_name(street).lower()))
+
+
+def same_call(a, b) -> bool:
+    """Is one listing (its nature withheld) the same call as another that says what it is? Strict, because a wrong
+    match would put a wrong title on the call: the same road within 10 minutes, or, where an address is
+    withheld too, the same town and the very same dispatch minute in the call logs."""
+    if _get(a, "county") != _get(b, "county"):
+        return False
+    town = (_get(a, "town") or "").lower() == (_get(b, "town") or "").lower() != ""
+    dt = abs((_get(a, "first_called") or 0) - (_get(b, "first_called") or 0))
+    sa, sb = (_get(x, "street") or _get(x, "match_street") or "" for x in (a, b))
+    if _road_key(sa) and _road_key(sb):
+        ba, bb = hundred_block(sa), hundred_block(sb)
+        return town and _road_key(sa) == _road_key(sb) and dt <= 600 and not (ba and bb and ba != bb)
+    return town and dt < 60 and _get(a, "source") == _get(b, "source") == "Calls"
+
+
 def street_name(street: str) -> str:
     """'600 block of Race Street' -> 'Race Street'  (no house numbers on the map)."""
     s = re.sub(r"^\s*\d+[a-z]?\s*(block\s+of\s+)?", "", street or "", flags=re.I)
@@ -114,6 +148,20 @@ class Incident:
             what = self.nature.lower()
             return f"Possible traffic impact because of {('an ' if what[:1] in 'aeiou' else 'a ')}{what}"
         return self.nature
+
+    def confirm(self, nature: str, category: str = "", details: str = "") -> bool:
+        """A call with no details gets its real title once a report says what it is."""
+        if not is_vague(self.nature) or not says_what(nature):
+            return False
+        log.info("Now known: %s in %s is %s", self.id, self.town, nature)
+        self.nature = title_text(nature)
+        if category:
+            self.category = category
+            if category == "fire" and not self.alarm:
+                self.alarm = 1
+        if details:
+            self.details = spell_out(details)
+        return True
 
     def public(self) -> dict:
         d = self._public()
@@ -229,6 +277,10 @@ class IncidentBoard:
                 for k in ("nature", "details", "label"):
                     if rec.get(k):
                         rec[k] = spell_out(rec[k]) if k == "details" else title_text(rec[k])
+                # a crash report already attached to a call with no details says what it is
+                if is_vague(rec.get("nature", "")) and any(str(e.get("text", "")).startswith("Crash (traffic report)")
+                                                           for e in rec.get("reports") or []):
+                    rec.update(nature="Crash (traffic report)", label="Crash (traffic report)", category="crash")
             # calls still open when the bot last stopped go back on the board as they were, and carry on
             # (updated by new reports, cleared by their feed or when they go stale, as usual)
             for rec in self.history.values():
@@ -303,9 +355,13 @@ class IncidentBoard:
             if twin is None:
                 kept.append(row)
                 continue
+            known = next((x for x in (twin, row) if says_what(x.get("nature", ""))), None)
             first = min(twin.get("first_called", 0), row.get("first_called", 0))
             if _PHASE_RANK.get(row.get("phase"), 0) > _PHASE_RANK.get(twin.get("phase"), 0):
                 kept[kept.index(twin)] = twin = row
+            if known is not None and is_vague(twin.get("nature", "")):       # the title that says what it is
+                for k in ("nature", "label", "category"):
+                    twin[k] = known.get(k, "")
             twin["first_called"] = first
             twin["first_called_local"] = local_time(first)
         return sorted(kept, key=lambda d: -d.get("first_called", 0))
@@ -313,10 +369,12 @@ class IncidentBoard:
     def on_map(self) -> list[dict]:
         return [i.public() for i in self.items.values() if i.phase in ("active", "traffic")]
 
-    async def attach(self, inc_id: str, rep, summary: str):
+    async def attach(self, inc_id: str, rep, summary: str, nature: str = "", category: str = ""):
         inc = self.items.get(inc_id)
         if not inc:
             return
+        if rep.official:                                 # neighbors' posts don't confirm anything
+            inc.confirm(nature, category)
         if rep.source == "CHART":
             if rep.key and rep.key != inc.chart_key and rep.key not in inc.extra_keys:
                 if inc.chart_key:
@@ -339,9 +397,14 @@ class IncidentBoard:
             inc.last_heard = time.time()        # CHART still listing the incident means it is still there
         await self.on_change(self.snapshot(), focus=None)
 
-    def similar(self, county: str, town: str, category: str, ts: float, window: float = 1800):
-        """An open incident that is probably the same event (same county + town + kind, close in time)."""
+    def similar(self, county: str, town: str, category: str, ts: float, window: float = 1800, nature: str = ""):
+        """An open incident that is probably the same event (same county + town + kind, close in time).
+        Not used when either one is a call with no details: same_call() decides those, more strictly."""
+        if nature and is_vague(nature):
+            return None
         for i in self.items.values():
+            if is_vague(i.nature):
+                continue
             if i.phase == "active" and i.county == county and (i.town or "").lower() == (town or "").lower() \
                     and i.category == category and abs(i.first_called - ts) < window:
                 return i
@@ -399,6 +462,50 @@ class IncidentBoard:
         await self.on_change(self.snapshot(), focus=None)
         return True
 
+    async def _same_call(self, inc: Incident) -> bool:
+        """A call whose nature was withheld and a listing that names it are one call, with the real title,
+        whichever came first. Also corrects the 24-hour list if the call has already cleared."""
+        def link(x):
+            if inc.chart_key and inc.chart_key != x.chart_key and inc.chart_key not in x.extra_keys:
+                x.extra_keys.append(inc.chart_key)
+        if inc.source == "Calls" and inc.chart_key and any(
+                inc.chart_key in (x or []) for x in [i.extra_keys for i in self.items.values()] +
+                [r.get("extra_keys") for r in self.history.values()]):
+            return True                                  # already joined to its call (listed again after a restart)
+        for i in self.items.values():
+            if i.id == inc.id or not same_call(i, inc):
+                continue
+            if is_vague(i.nature) and says_what(inc.nature):
+                i.confirm(inc.nature, inc.category, inc.details)
+                for k in ("cross_streets", "street", "landmark", "business"):
+                    if getattr(inc, k) and not getattr(i, k):
+                        setattr(i, k, getattr(inc, k))
+                if i.precision != "street" and inc.precision == "street":
+                    i.lat, i.lon, i.precision = inc.lat, inc.lon, inc.precision
+                link(i)
+                i.last_heard = time.time()
+                await self.on_change(self.snapshot(), focus=i.id)
+                return True
+            if says_what(i.nature) and is_vague(inc.nature):
+                link(i)
+                return True
+        for r in self.history.values():
+            if r.get("cleared_at") and same_call(r, inc):
+                if is_vague(r.get("nature", "")) and says_what(inc.nature):
+                    log.info("Now known (already cleared): %s is %s", r.get("id"), inc.nature)
+                    r.update(nature=inc.nature, label=inc.nature, category=inc.category, details=inc.details)
+                    if inc.category == "fire":
+                        r["street_name"] = street_name(inc.street)
+                elif not (says_what(r.get("nature", "")) and is_vague(inc.nature)):
+                    continue
+                keys = list(r.get("extra_keys") or [])
+                if inc.chart_key and inc.chart_key != r.get("chart_key") and inc.chart_key not in keys:
+                    r["extra_keys"] = keys + [inc.chart_key]
+                self._save()
+                await self.on_change(self.snapshot(), focus=None)
+                return True
+        return False
+
     async def add(self, inc: Incident, transcript: str):
         now_ts = time.time()
         inc.nature, inc.details = title_text(inc.nature), spell_out(inc.details)
@@ -408,6 +515,8 @@ class IncidentBoard:
             return                                       # removed by hand earlier
         if not _covered(inc.county, inc.town, inc.lat, inc.lon):
             log.info("  (left off: %s, %s is outside the covered area)", inc.town, inc.county)
+            return
+        if await self._same_call(inc):
             return
         dup = next((i for i in self.items.values() if i.id != inc.id and same_event(i, inc)), None)
         if dup:                                          # same incident from another report: fold it in
@@ -425,12 +534,13 @@ class IncidentBoard:
                 if not getattr(dup, k) and getattr(inc, k):
                     setattr(dup, k, getattr(inc, k))
             dup.first_called = min(dup.first_called, inc.first_called)
+            named = dup.confirm(inc.nature, inc.category)
             entry = {"source": inc.source, "author": inc.source, "text": (inc.nature + (": " + inc.details if inc.details else ""))[:140],
                      "url": "", "official": True, "time": local_time(inc.first_called)}
             seen_before = any(e.get("text") == entry["text"] for e in dup.reports)
             if not seen_before:
                 dup.reports.append(entry)
-            if not relisted and not seen_before:
+            if named or (not relisted and not seen_before):
                 dup.last_heard = time.time()             # real news about the call: the 45-minute clock restarts
             else:
                 return
