@@ -47,7 +47,12 @@ SEEDS = [
     "https://www.churchhillvfc.com", "https://www.rockhallvfc.org", "https://www.galenavfc.org",
     "https://www.fruitlandvfc.com", "https://www.delmarfire.org", "https://www.parsonsburgvfc.com",
     "https://www.sharptownvfd.org", "https://www.mardelavfc.com", "https://www.vienna-vfc.org",
+    # Dec 27 2026
+    "https://eastnewmarketvfd.com", "https://www.rescuefirecompany.org", "https://www.ebvfd.org", "https://www.svfc16.org",
+    "https://www.pvfc200.com", "https://www.marydel56.com",
 ]
+# few companies post their calls here, so a log that has gone quiet stays on the list longer: it may start again
+THIN = {"Talbot", "Caroline", "Dorchester"}
 LINK_PAGES = ("/links", "/links.cfm", "/Links")
 SKIP = re.compile(r"facebook|twitter|instagram|youtube|google|broadcastify|weather|\.gov\b|\.mil\b|"
                   r"wikipedia|chiefweb|paypal|amazon|apple|microsoft|linkedin|tiktok|x\.com", re.I)
@@ -65,6 +70,8 @@ VA_COUNTIES = {"Accomack", "Northampton"}
 def home_town(dom: str, title: str, state: str):
     """(town, county) named in the fire company's web address or page title, if any."""
     from scanmap.places import TOWNS
+    # county names aren't towns: "Dorchester County" once read as the town of Chester
+    title = re.sub(r"(?i)\b(?:[a-z'’.]+\s+){0,1}[a-z'’.]+\s+county\b", " ", title)
     hay = re.sub(r"[^a-z]", "", (dom.split(".")[0] + " " + title).lower())
     best = None
     for c, towns in TOWNS.items():
@@ -101,6 +108,9 @@ def main():
         base = f"https://www.{dom}" if dom.count(".") == 1 else f"https://{dom}"
         rp = urllib.robotparser.RobotFileParser()
         robots = get(base + "/robots.txt")
+        if robots is None and base.startswith("https://www.") and get(base + "/") is None:
+            base = f"https://{dom}"                        # some sites only answer without the "www."
+            robots = get(base + "/robots.txt")
         rp.parse((robots or "").splitlines())
         page, url, ok = None, None, False
         for path in ("/incidents", "/Incidents", "/incidents/", "/live-run-log/"):
@@ -148,7 +158,7 @@ def main():
             if name.lower().startswith("live run log") and title:
                 parts = re.split(r"\s+[-|–]\s+", " ".join(title.group(1).split()))
                 name = parts[1] if len(parts) > 1 else dom
-            ok = len(recs) >= 3 and county in COUNTIES and now - newest < 30 * 86400 and state != "PA"
+            ok = len(recs) >= 3 and county in COUNTIES and now - newest < (120 if county in THIN else 30) * 86400 and state != "PA"
             print(f"  {dom}: {len(recs)} calls, {state or '?'}, {town or '?'}, county {county or '?'}, newest "
                   f"{time.strftime('%m/%d', time.localtime(newest)) if newest else '-'}{'  KEPT' if ok else ''}")
             if ok:
