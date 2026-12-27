@@ -52,7 +52,10 @@ header h1 .now{background:#ff5c3a;color:#fff;font-size:13px;font-weight:800;lett
 #mode{margin-left:auto;font-size:13px;color:var(--dim);display:flex;align-items:center;gap:8px}
 #mode i{width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px #5fd39a33}
 #mode.demo i{background:var(--crash);box-shadow:0 0 0 4px #ffd23f33}
-#clock{font-family:Outfit,sans-serif;font-size:20px;font-weight:600}
+#clock{font-family:Outfit,sans-serif;font-size:20px;font-weight:600;white-space:nowrap;flex:none;margin-left:6px}
+/* every digit has its own slot, so the ticking clock never changes width or moves what's beside it */
+#clock i{display:inline-block;width:.67em;text-align:center;font-style:normal}
+#clock i.ap{width:1.75em;text-align:right}
 #musicBtn{margin-left:auto;background:none;border:1px solid var(--line);border-radius:6px;color:var(--dim);font:600 13px/1 inherit;padding:8px 10px;min-height:34px}
 #musicBtn[aria-pressed=true]{border-color:var(--sky);color:var(--ink)}
 #musicBtn:not([hidden]) + #mode{margin-left:0}
@@ -60,7 +63,9 @@ header h1 .now{background:#ff5c3a;color:#fff;font-size:13px;font-weight:800;lett
 #sky{margin-left:auto;display:grid;grid-template-columns:18px auto;column-gap:7px;row-gap:3px;align-items:center;font-size:13px;line-height:1.25;color:var(--dim);white-space:nowrap}
 #sky b{color:var(--ink);font-weight:600}
 #sky svg{width:18px;height:18px;display:block}
-#sky #tide{min-width:255px;transition:opacity .35s}
+#sky{flex:none}
+#sky #tide,#sky #sun{width:292px}
+#sky #tide{transition:opacity .35s}
 #sky #tide span{display:block}
 #sky[hidden]{display:none}
 #sky .off{display:none}
@@ -1525,7 +1530,8 @@ document.getElementById('list').addEventListener('click', e => {
 
 // header clock + progress bar
 setInterval(() => {
-  document.getElementById('clock').textContent = new Date().toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', second:'2-digit', timeZone:'America/New_York'});
+  const [hms, ap] = new Date().toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', second:'2-digit', timeZone:'America/New_York'}).split(/\s/);
+  document.getElementById('clock').innerHTML = hms.padStart(8, '_').replace(/[\d_]/g, d => `<i>${d === '_' ? '' : d}</i>`) + `<i class="ap">${ap || ''}</i>`;
   const p = document.getElementById('progress');
   const secs = curSecs;
   p.style.width = nextSwitchAt && secs ? (100 * (1 - (nextSwitchAt - Date.now()) / (secs * 1000))) + '%' : '0';
