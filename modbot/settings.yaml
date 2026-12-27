@@ -5,8 +5,8 @@
 welcome_every_minutes: 60
 # YouTube allows at most 200 characters in a chat message.
 welcome: >-
-  Welcome to Delmarva Incidents Now! No inappropriate language, hate speech, ALL CAPS, or criticism of
-  EMS, police or first responders. Personal information regarding incidents will be deleted. Thank you!
+  Welcome to Delmarva Incidents Now! No inappropriate language, hate speech, ALL CAPS or criticism of
+  EMS, police or first responders. Personal information regarding incidents will be deleted. Thanks!
 
 # Turn any rule off with false.
 rules:
