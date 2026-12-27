@@ -263,6 +263,10 @@ class Bot:
         self.tornado_now = bool(warnings)
         for w in warnings:
             d, now = done.get(w["key"]), time.time()
+            if w["expiring"]:                         # "will be allowed to expire": never news to take shelter for
+                if d:
+                    d.update(id=w["id"], todo=[], track=None, gone=0)
+                continue
             if not d or d["id"] != w["id"]:                       # new or updated: the newest facts replace what's unsent
                 d = done[w["key"]] = {"id": w["id"], "at": now, "todo": tornado.messages(w), "counties": w["counties"],
                                       "track": tornado.motion(w["params"]), "spot_at": now, "gone": 0}

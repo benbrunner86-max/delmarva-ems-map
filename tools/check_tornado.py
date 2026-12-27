@@ -11,7 +11,7 @@ from modbot import tornado as T  # noqa: E402
 
 r = httpx.get("https://api.weather.gov/alerts", params={"event": "Tornado Warning", "limit": 40, "status": "actual"},
               headers=T.NWS_HEADERS, timeout=30)
-rows = [f["properties"] for f in r.json().get("features", []) if f["properties"].get("messageType") != "Cancel"]
+rows = [f["properties"] for f in r.json().get("features", []) if f["properties"].get("messageType") != "Cancel" and T._action(f["properties"]) not in ("EXP", "CAN")]
 bad = 0
 for n, p in enumerate(rows):
     w = {"counties": [x.split(",")[0].strip() for x in p["areaDesc"].split(";")], "text": p.get("description") or "",

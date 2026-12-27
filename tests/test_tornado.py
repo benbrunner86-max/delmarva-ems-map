@@ -111,3 +111,17 @@ def test_waits_for_stream_and_practice(tmp_path, monkeypatch):
         b.chat = "C"; await b.tornado_step(); assert len(posts) == 4                        # goes out once the stream is live
         (tmp_path / "modbot-state.json").unlink(); posts = []; b = bot(tmp_path, monkeypatch, [feat()], posts, practice=True); await b.tornado_step(); assert posts == []
     asyncio.run(go())
+
+def test_expiring_is_not_a_new_warning(tmp_path, monkeypatch):
+    exp = lambda **k: feat(id="e", messageType="Update", text="The storm which prompted the warning has weakened below severe limits, and no longer appears capable of producing a tornado. Therefore, the warning will be allowed to expire.",
+                      parameters={"VTEC": ["/O.EXP.KAKQ.TO.W.0012.000000T0000Z-261227T0545Z/"], "eventMotionDescription": track()["eventMotionDescription"]}, **k)
+    async def go():
+        posts, alerts = [], [exp()]; b = bot(tmp_path, monkeypatch, alerts, posts); await b.tornado_step(); assert posts == []       # never seen before: silent
+        alerts[0] = feat(parameters=track()); await b.tornado_step(); assert len(posts) == 4
+        alerts[0] = exp(); await b.tornado_step(); b.state["tornado"]["KAKQ.0012.2026"]["spot_at"] = 0; await b.tornado_step(); assert len(posts) == 4   # no shelter call, no positions
+        alerts[0] = exp(mins=-1)
+        for _ in range(9): await b.tornado_step()
+        assert posts[4:] == ["The Tornado Warning for Wicomico is no longer in effect. Stay alert: other warnings may still be active."]
+    asyncio.run(go())
+def test_cancelled_for_one_county_only():
+    can = feat(id="x", counties=("Wicomico",), parameters={"VTEC": ["/O.CAN.KAKQ.TO.W.0012.000000T0000Z-261227T0545Z/"]}); assert msgs(can) == []

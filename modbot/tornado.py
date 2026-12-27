@@ -30,15 +30,25 @@ async def active(http) -> list[dict]:
         same = (p.get("geocode") or {}).get("SAME") or []
         counties = sorted({COUNTY_FIPS[c] for c in same if c in COUNTY_FIPS})
         ends = p.get("ends") or p.get("expires")
-        if p.get("event") != "Tornado Warning" or p.get("status") != "Actual" or p.get("messageType") == "Cancel" \
+        if p.get("event") != "Tornado Warning" or p.get("status") != "Actual" or p.get("messageType") == "Cancel" or _action(p) == "CAN" \
                 or not counties or not ends:
             continue
         end = dt.datetime.fromisoformat(ends.replace("Z", "+00:00"))
         if end <= dt.datetime.now(dt.timezone.utc):
             continue
-        out.append({"key": _key(p), "id": p.get("id"), "counties": counties, "ends": end,
+        out.append({"key": _key(p), "expiring": _action(p) == "EXP", "id": p.get("id"), "counties": counties, "ends": end,
                     "text": p.get("description") or "", "params": p.get("parameters") or {}})
-    return out
+    live = {w["key"] for w in out if not w["expiring"]}
+    return [w for w in out if not w["expiring"] or w["key"] not in live]
+
+
+def _action(p: dict) -> str:
+    """NEW, CON (continued), EXT..., or CAN / EXP: 'the storm has weakened, the warning will be allowed to expire'."""
+    for v in (p.get("parameters") or {}).get("VTEC") or []:
+        m = re.match(r"/\w\.([A-Z]{3})\.[A-Z]{4}\.TO\.W\.", v)
+        if m:
+            return m.group(1)
+    return ""
 
 
 def _key(p: dict) -> str:
