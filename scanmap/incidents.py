@@ -39,6 +39,18 @@ def spell_out(text: str) -> str:
     return text
 
 
+NO_DETAILS = "Incident - no details available"
+_VAGUE = re.compile(r"other(?: (?:incident|call|event|emergency|type))?"
+                    r"|(?:(?:nature|type|call|call type|incident|incident type|details?|information|info)(?: of call)?(?: is)? )?with+held(?: .*)?", re.I)
+
+
+def title_text(nature: str) -> str:
+    """The title viewers see: a feed's "Other" or "Nature Withheld" says that no details are available.
+    Titles that say more ("Other Fire", "Brother Injured") stay as they are."""
+    nature = spell_out(nature)
+    return NO_DETAILS if _VAGUE.fullmatch(" ".join(re.findall(r"[A-Za-z]+", nature))) else nature
+
+
 def street_name(street: str) -> str:
     """'600 block of Race Street' -> 'Race Street'  (no house numbers on the map)."""
     s = re.sub(r"^\s*\d+[a-z]?\s*(block\s+of\s+)?", "", street or "", flags=re.I)
@@ -97,6 +109,8 @@ class Incident:
 
     def label(self) -> str:
         if self.phase == "traffic":
+            if title_text(self.nature) == NO_DETAILS:
+                return "Possible traffic impact because of an incident"
             what = self.nature.lower()
             return f"Possible traffic impact because of {('an ' if what[:1] in 'aeiou' else 'a ')}{what}"
         return self.nature
@@ -104,7 +118,7 @@ class Incident:
     def public(self) -> dict:
         d = self._public()
         for k in ("nature", "details", "label"):
-            d[k] = spell_out(d[k])
+            d[k] = spell_out(d[k]) if k == "details" else title_text(d[k])
         d["reports"] = [{**e, **{k: spell_out(e[k]) for k in ("text", "details") if isinstance(e.get(k), str)}}
                         if isinstance(e, dict) else e for e in d["reports"]]
         return d
@@ -214,7 +228,7 @@ class IncidentBoard:
             for rec in self.history.values():
                 for k in ("nature", "details", "label"):
                     if rec.get(k):
-                        rec[k] = spell_out(rec[k])
+                        rec[k] = spell_out(rec[k]) if k == "details" else title_text(rec[k])
             # calls still open when the bot last stopped go back on the board as they were, and carry on
             # (updated by new reports, cleared by their feed or when they go stale, as usual)
             for rec in self.history.values():
@@ -387,7 +401,7 @@ class IncidentBoard:
 
     async def add(self, inc: Incident, transcript: str):
         now_ts = time.time()
-        inc.nature, inc.details = spell_out(inc.nature), spell_out(inc.details)
+        inc.nature, inc.details = title_text(inc.nature), spell_out(inc.details)
         if inc.category in ("other", "") and is_safety_notice(inc.nature, inc.details):
             inc.category = "safety"
         if inc.chart_key and inc.chart_key in self.removed_keys:
@@ -464,6 +478,8 @@ class IncidentBoard:
         inc.transcripts = (inc.transcripts + [transcript])[-5:]
         for k in ("nature", "details", "category", "cross_streets", "landmark", "business"):
             if info.get(k):
+                if k == "nature" and title_text(info[k]) == NO_DETAILS:
+                    continue                             # an update that says nothing never replaces a real title
                 setattr(inc, k, info[k])
         try:
             a = int(info.get("alarm") or 0)
