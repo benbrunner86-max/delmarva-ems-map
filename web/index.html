@@ -991,7 +991,9 @@ function drawCrawl(cond, sample) {
   const bb = cond.baybridge || [];
   if (bb.length) items.unshift(...bb.map(x => `<span><b class="w" style="background:${x.kind === 'closure' ? '#c40000' : '#ffb000'};color:${x.kind === 'closure' ? '#fff' : '#1a1000'}">BAY BRIDGE</b> ${esc(x.text)}</span>`));
   if (sample) items.unshift('<span>Sample, not live</span>');
-  if (!items.length) items = ['<span>No weather watches or warnings in effect</span>'];
+  // watches and advisories normally take turns in the crawl; with nothing else to show, any in effect stay up
+  if (!items.length) items = (cond.alerts || []).filter(a => !CRAWL_SKIP.has(a.event)).map(wxItem);
+  if (!items.length) items = ['<span>Welcome to Delmarva Incidents Now! Live, 24/7 coverage of EMS Activity, Fire Activity, Traffic, Weather Radar, and More! Weather Alerts display here when active. Like and subscribe!</span>'];
   const crawl = document.getElementById('crawl');
   crawl.className = mode;
   crawl.querySelector('.lab').textContent = label;
@@ -1002,6 +1004,9 @@ function drawCrawl(cond, sample) {
   if (tr.dataset.html === html) return;
   tr.dataset.html = html;
   tr.innerHTML = `<span class="copy">${html}</span><span class="copy">${html}</span>`;
+  // a short crawl (one alert) is repeated until each copy fills the bar, or it would loop with a gap and a jump
+  const one = tr.firstElementChild.offsetWidth, need = tr.parentElement.clientWidth;
+  if (one > 40 && one < need) for (const c of tr.children) c.innerHTML = html.repeat(Math.ceil(need / (one - 28)));
   const w = tr.firstElementChild.getBoundingClientRect().width || tr.textContent.length * 4;
   tr.style.setProperty('--dur', Math.max(20, w / 70) + 's');          // a steady 70 pixels a second
 }
