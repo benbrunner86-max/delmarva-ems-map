@@ -56,13 +56,10 @@ header h1 .now{background:#ff5c3a;color:#fff;font-size:13px;font-weight:800;lett
 /* every digit has its own slot, so the ticking clock never changes width or moves what's beside it */
 #clock i{display:inline-block;width:.67em;text-align:center;font-style:normal}
 #clock i.ap{width:1.75em;text-align:right}
-#musicBtn{margin-left:auto;background:none;border:1px solid var(--line);border-radius:6px;color:var(--dim);font:600 13px/1 inherit;padding:8px 10px;min-height:34px}
-#musicBtn[aria-pressed=true]{border-color:var(--sky);color:var(--ink)}
-#musicBtn:not([hidden]) + #mode{margin-left:0}
 .leaflet-popup-content .lvl{margin:7px 0 2px;padding:2px 0 2px 9px;border-left:3px solid;font-size:13px;line-height:1.35}
 .leaflet-popup-content .lvl span{display:block;color:var(--dim)}
 html.fit169 .leaflet-popup-content .lvl{font-size:16.5px}
-/* tides and sun, beside the music button */
+/* tides and sun, beside the clock */
 #sky{margin-left:auto;display:grid;grid-template-columns:18px auto;column-gap:7px;row-gap:3px;align-items:center;font-size:13px;line-height:1.25;color:var(--dim);white-space:nowrap}
 #sky b{color:var(--ink);font-weight:600}
 #sky svg{width:18px;height:18px;display:block}
@@ -72,7 +69,7 @@ html.fit169 .leaflet-popup-content .lvl{font-size:16.5px}
 #sky #tide span{display:block}
 #sky[hidden]{display:none}
 #sky .off{display:none}
-#sky:not([hidden]) ~ #musicBtn,#sky:not([hidden]) ~ #mode{margin-left:0}
+#sky:not([hidden]) ~ #mode{margin-left:0}
 /* the moon, beside the zoom buttons */
 .leaflet-left .moon{position:absolute;left:46px;top:0;display:flex;align-items:center;gap:8px;background:#0f2134e6;border:1px solid var(--line);border-radius:8px;padding:5px 10px 5px 6px;color:var(--ink);font-size:12.5px;line-height:1.2;white-space:nowrap}
 .moon svg{width:46px;height:46px;display:block}
@@ -95,7 +92,6 @@ html.fit169 .disclaimer{font-size:12.5px;max-width:360px}
     <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.5 13a4.5 4.5 0 0 1 9 0z" fill="#ffd23f"/><path d="M1 15.5h16M9 3v2.500M2.8 6.3l1.7 1.700M15.2 6.3l-1.7 1.7" stroke="#ffd23f" stroke-width="1.7" stroke-linecap="round"/></svg>
     <span id="sun" title="Times for Salisbury, on the lower middle of Delmarva"></span>
   </div>
-  <button id="musicBtn" aria-pressed="false" title="Background piano music" hidden>♪ Music off</button>
   <div id="mode"><i></i><span id="modeText">Connecting…</span></div>
   <div id="clock"></div>
 </header>
@@ -908,7 +904,7 @@ async function fcPicture(f) {                              // one hour's picture
   for (let x = FC_X[0]; x <= FC_X[1]; x++) for (let y = FC_Y[0]; y <= FC_Y[1]; y++) jobs.push(new Promise((ok, no) => {
     const img = new Image(); img.crossOrigin = 'anonymous';
     img.onload = () => { g.drawImage(img, (x - FC_X[0]) * 256, (y - FC_Y[0]) * 256); ok(); };
-    img.onerror = no; img.src = `${FC_BASE}/c/tile.py/1.0.0/hrrr::REFD-${fcKey(f)}/${FC_Z}/${x}/${y}.png`;
+    img.onerror = no; img.src = `${FC_BASE}/cache/tile.py/1.0.0/hrrr::REFD-${fcKey(f)}/${FC_Z}/${x}/${y}.png`;
   }));
   await Promise.all(jobs);
   const px = g.getImageData(0, 0, c.width, c.height), d = px.data;
@@ -1788,31 +1784,18 @@ function musicNext() {
 }
 music.audio.addEventListener('ended', musicNext);
 music.audio.addEventListener('error', () => setTimeout(musicNext, 1000));
-function musicSet(on) {
-  music.on = on;
-  const b = document.getElementById('musicBtn');
-  b.setAttribute('aria-pressed', String(on));
-  b.textContent = on ? '♪ Music on' : '♪ Music off';
-  try { localStorage.setItem('music', on ? '1' : '0'); } catch (e) {}
-  if (on) { if (music.audio.src) music.audio.play().catch(() => {}); else musicNext(); }
-  else { music.audio.pause(); musicCredit(null); }
-}
-async function musicInit() {
+const musicPlay = () => { if (music.on && music.audio.src && music.audio.paused) music.audio.play().catch(() => {}); };
+async function musicInit() {                             // music always plays: there is no on/off button
   try {
     const r = await fetch('music/list.json', {cache:'no-store'});
     if (!r.ok) return;
     music.list = await r.json();
   } catch (e) { return; }
   if (!music.list.length) return;
-  const b = document.getElementById('musicBtn');
-  b.hidden = false;
-  b.onclick = () => musicSet(!music.on);
-  let want = STREAM_VIEW;                               // the 24/7 stream always plays music
-  try { want = want || localStorage.getItem('music') === '1'; } catch (e) {}
-  if (want) {                                         // browsers allow sound only after a click on the page
-    musicSet(true);
-    if (music.audio.paused) document.addEventListener('click', () => music.on && music.audio.paused && music.audio.play().catch(() => {}), {once:true});
-  }
+  music.on = true; musicNext();
+  // browsers that hold sound back until the first click or key press start it then; anything that pauses it later is undone
+  for (const ev of ['click', 'keydown', 'touchend']) document.addEventListener(ev, musicPlay);
+  setInterval(musicPlay, 15e3);
 }
 musicInit();
 
