@@ -54,6 +54,8 @@ def title_text(nature: str) -> str:
 def clean_details(text: str) -> str:
     """The line under the title, without a leading "Nature Withheld" (the title already says so)."""
     text = spell_out(text).strip()
+    # "0 vehicles involved" only means the number isn't known yet
+    text = re.sub(r"(?<![\d,.])0 vehicles?(?: (?:are |is )?involved)?\b\.?(?:\s*·\s*|\s*$)", "", text, flags=re.I).strip(" ·")
     m = re.match(r"(.+?)(?:, | at (?=[A-Z0-9])|$)", text)
     if m and _VAGUE.fullmatch(" ".join(re.findall(r"[A-Za-z]+", m.group(1)))):
         text = text[m.end():].strip(" ,")

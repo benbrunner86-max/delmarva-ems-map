@@ -49,3 +49,12 @@ def test_slowdown_note_goes_once_confirmed(board):
         await board.add(i("Sudden slowdown: possible crash", "Speeds", "Slow. Not confirmed: shown until speeds recover"), "")
         await board.add(i("Crash (traffic report)", "TomTom", "Accident · traffic delayed about 9 min"), "")
     asyncio.run(go()); assert board.last_24h()[0]["details"] == "Accident · traffic delayed about 9 min"
+
+def test_zero_vehicles(board, monkeypatch):
+    c = I.clean_details
+    assert c("0 vehicles involved · no lanes closed") == "no lanes closed" and c("0 vehicles involved.") == ""
+    for same in ("10 vehicles involved · no lanes closed", "1 vehicle involved · 1 lane closed", "20 vehicles involved"): assert c(same) == same
+    f = Chart(monkeypatch, board)
+    assert f.show()["details"] == "no lanes closed"
+    assert f.show(vehicles="1 vehicle involved.")["details"] == "1 vehicle involved · no lanes closed"
+    assert f.show(vehicles="3 vehicles involved.")["details"] == "3 vehicles involved · no lanes closed"
