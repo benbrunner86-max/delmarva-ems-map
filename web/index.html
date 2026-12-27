@@ -573,7 +573,7 @@ map.on('zoomend', zoomClass); zoomClass();
 // ---------- legend ----------
 const legend = L.control({position:'bottomleft'});
 legend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.innerHTML =
-  '<div><i style="background:#3ddc84"></i>Traffic moving (50+ mph)</div><div><i style="background:#ffd23f"></i>Slow (30–49 mph)</div><div><i style="background:#ff3b3b"></i>Heavy (under 30 mph)</div>' +
+  '<div><i style="background:#3ddc84"></i>Traffic moving</div><div><i style="background:#ffd23f"></i>Slower than normal</div><div><i style="background:#ff3b3b"></i>Heavy traffic</div>' +
   '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="radar"></i>Radar, last 2 hours</div><div><span class="rw closure"></span>Road closed</div><div><span class="rw work"></span>Lane closure / work zone</div><div><span class="pw"></span>Power outage</div><div><span class="sf"></span>Public safety notice</div><div id="wxLegend"></div>' +
   '<div class="credit" id="musicCredit"></div>';
   return d; };
