@@ -1132,6 +1132,8 @@ class AlertMailFeed(_Poller):
     mailbox. Reads only messages from the alert senders, read-only (nothing is marked read, moved or
     deleted), over Gmail's IMAP with an app password kept in the server's settings file."""
     every = 120
+    ACCOUNT = re.compile(r"verification code|verify your|one[- ]time (?:code|pass)|security code|pass(?:word|code)|\bPIN\b|sign[- ]?in|log[- ]?in"
+                         r"|confirm your|your (?:account|registration|subscription|profile)|welcome to|thank you for (?:signing|register|subscrib)", re.I)
     SENDERS = ("everbridge", "citizen alert", "alert@", "notification")
 
     def __init__(self, user: str, password: str, host: str = "imap.gmail.com"):
@@ -1193,6 +1195,8 @@ class AlertMailFeed(_Poller):
             frm = (msg["from"] + " " + msg["subject"]).lower()
             if not any(k in frm for k in self.SENDERS):
                 continue
+            if self.ACCOUNT.search(msg["subject"]) or self.ACCOUNT.search(msg["body"][:300]):
+                continue                                   # sign-up codes and password mail are not alerts
             text = f"{msg['subject']}: {msg['body']}".strip(": ")
             county = self._place(msg["from"] + " " + text)
             if not county:
