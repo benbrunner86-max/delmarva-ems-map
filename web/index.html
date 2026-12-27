@@ -761,7 +761,7 @@ let radarFrames = [], radarIdx = 0, radarTimer = null, radarMode = false, radarL
 const radarBadge = L.control({position:'topright'});
 radarBadge.onAdd = () => { const d = L.DomUtil.create('div', 'radarBadge'); d.id = 'radarBadge'; return d; };
 radarBadge.addTo(map);
-map.attributionControl.addAttribution('Radar: NWS NEXRAD via Iowa Environmental Mesonet');
+map.attributionControl.addAttribution('Radar, forecast: NWS via Iowa Environmental Mesonet');
 // Radar tiles with the weakest echoes removed: the faint grey, tan and blue returns (ground clutter, birds,
 // virga that never reaches the ground) are dropped, keeping about 13 dBZ and up: rain, snow, storms.
 const RadarLayer = L.GridLayer.extend({
@@ -952,7 +952,7 @@ function forecastShow() {
   clearTimeout(rotateTimer);
   mapEl.classList.add('radar-show', 'fc-show');
   map.flyToBounds(OVERVIEW, {duration:.6});
-  document.getElementById('rotateInfo').textContent = 'Forecast radar · next 24 hours';
+  document.getElementById('rotateInfo').textContent = '24-hour forecast';
   radarFrames.forEach(f => f.layer.setOpacity(0));         // no live radar under the forecast
   const show = fcFrames.filter(f => f.t > Date.now());
   fcLayers = show.map(f => L.imageOverlay(f.url, FC_BOUNDS, {pane:'radarPane', opacity:0, interactive:false}).addTo(map));
@@ -967,7 +967,6 @@ function forecastShow() {
 }
 function fcClear() { fcLayers.forEach(l => map.removeLayer(l)); fcLayers = []; mapEl.classList.remove('fc-show'); }
 setTimeout(fcLoad, 20e3); setInterval(fcLoad, 10 * 60e3);
-map.attributionControl.addAttribution('Forecast radar: NOAA HRRR');
 
 // ---------- wind maps ----------
 // Every 15 minutes the map pulls back to the whole peninsula for 30 seconds of reported wind speeds;
