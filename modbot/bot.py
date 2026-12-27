@@ -16,12 +16,14 @@ from zoneinfo import ZoneInfo
 import httpx
 import yaml
 
+from . import tornado
 from .rules import LABELS, Rules
 
 log = logging.getLogger("modbot")
 API = "https://www.googleapis.com/youtube/v3/"
 COST = {"read": 5, "write": 20, "lookup": 1}
 HOME = Path(os.environ.get("MODBOT_DIR") or Path.home())
+KEEP_FOR_TORNADOES = 400          # units chat reading may never use: about 4 tornado warnings
 LOCAL = Path(os.environ.get("MODBOT_CONFIG") or "/etc/delmarva-modbot.yaml")
 
 
@@ -81,7 +83,7 @@ def next_wait(quota: Quota, cfg: dict, active: bool) -> float:
     secs = quota.seconds_left
     # set aside: each remaining welcome, looking up the broadcast, and up to 25 deletions
     welcomes = secs / 60 / cfg["welcome_every_minutes"] * COST["write"]
-    spare = quota.left - welcomes - secs / 600 - 25 * COST["write"]
+    spare = quota.left - welcomes - secs / 600 - 25 * COST["write"] - KEEP_FOR_TORNADOES
     if spare < COST["read"]:
         return min(secs, 1800.0)
     steady = secs * COST["read"] / spare                        # reading at this pace uses exactly what's left
@@ -224,7 +226,7 @@ class Bot:
 
     async def step(self) -> float:
         """One round; returns how long to wait before the next."""
-        if self.quota.left < COST["read"]:
+        if self.quota.left < COST["read"] + KEEP_FOR_TORNADOES:
             log.warning("Today's YouTube allowance is used up; back after midnight Pacific")
             return min(self.quota.seconds_left + 60, 1800)
         if time.time() - self.chat_checked > (600 if self.chat else 300):
@@ -237,7 +239,60 @@ class Bot:
         active = time.time() - self.last_message < self.cfg["stay_fast_minutes"] * 60
         return max(self.min_wait, next_wait(self.quota, self.cfg, active))
 
+    async def say(self, text):
+        """Posts one chat message, trying again if YouTube is busy."""
+        for attempt in range(5):
+            try:
+                return await self.api("POST", "liveChat/messages", "write", params={"part": "snippet"},
+                                      json={"snippet": {"liveChatId": self.chat, "type": "textMessageEvent",
+                                                        "textMessageDetails": {"messageText": text}}})
+            except (ApiError, httpx.TransportError) as e:
+                if isinstance(e, ApiError) and e.reason in ("quotaExceeded", "liveChatEnded", "liveChatNotFound") or attempt == 4:
+                    raise
+                await asyncio.sleep(2 * (attempt + 1))
+
+    async def tornado_step(self):
+        """Posts each new Tornado Warning, and again when the weather service updates where the storm is
+        (at most every 8 minutes). What was posted is saved, so a restart doesn't repeat or skip messages."""
+        done = self.state.setdefault("tornado", {})
+        for w in await tornado.active(self.http):
+            d, now = done.get(w["key"]), time.time()
+            if d and not d["todo"] and (d["id"] == w["id"] or now - d["at"] < self.cfg["tornado_update_minutes"] * 60):
+                continue
+            if not d or not d["todo"] or d["id"] != w["id"]:                   # new or updated (newest facts replace old)
+                d = done[w["key"]] = {"id": w["id"], "at": now, "todo": tornado.messages(w)}
+                log.info("Tornado Warning for %s", ", ".join(w["counties"]))
+            if self.practice:
+                log.info("Would post: %s", " | ".join(d["todo"]))
+                d["todo"] = []
+            elif not self.chat:
+                await self.find_chat()
+            while d["todo"] and self.chat:
+                await self.say(d["todo"][0])
+                d["todo"].pop(0)
+                self.save()
+                await asyncio.sleep(1)
+        for k in [k for k, d in done.items() if time.time() - d["at"] > 86400]:
+            del done[k]
+
+    async def watch_tornadoes(self):
+        while True:
+            try:
+                if self.cfg["tornado_warnings"]:
+                    await self.tornado_step()
+                    self.save()
+            except ApiError as e:
+                log.warning("Tornado message not posted yet: %s", e)
+                if e.status in (403, 404):
+                    self.chat = self.page = None                  # the broadcast may have changed: look it up again
+            except Exception as e:
+                log.warning("Tornado check failed: %s: %s", type(e).__name__, e)
+            await asyncio.sleep(30)
+
     async def run(self):
+        await asyncio.gather(self.moderate_forever(), self.watch_tornadoes())
+
+    async def moderate_forever(self):
         log.info("Moderator bot started%s", " in practice mode: nothing is posted or deleted" if self.practice else "")
         pruned = 0.0
         while True:

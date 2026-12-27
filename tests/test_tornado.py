@@ -1,0 +1,77 @@
+import asyncio, datetime as dt, json, time
+import httpx, pytest
+from modbot import bot as B, tornado as T
+from scanmap.conditions import COUNTY_FIPS
+CFG = B.load_settings(); SENT = "TAKE SHELTER IMMEDIATELY! Get to the lowest and innermost area of the building you are in. If you are in a mobile home, move to a more secure structure if it is safe."
+fips = lambda n: next(k for k, v in COUNTY_FIPS.items() if v == n)
+TEXT = """TORAKQ
+
+The National Weather Service in Wakefield has issued a
+
+* Tornado Warning for...
+  Wicomico County in southeastern Maryland...
+
+* Until 1245 AM EST.
+
+* At 1215 AM EST, a severe thunderstorm capable of producing a tornado
+  was located over Fruitland, or near Salisbury, moving east at 35 mph.
+
+  HAZARD...Tornado.
+
+  SOURCE...Radar indicated rotation.
+
+* This dangerous storm will be near...
+  Salisbury around 1225 AM EST.
+  Powellville around 1235 AM EST."""
+def feat(id="a", num="0012", text=TEXT, counties=("Wicomico",), mins=30, **k):
+    return {"properties": {"id": id, "event": "Tornado Warning", "status": "Actual", "messageType": "Alert", "sent": "2026-12-27T00:15:00-05:00", "geocode": {"SAME": [fips(c) for c in counties]},
+      "ends": (dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=mins)).isoformat(), "description": text, "parameters": {"VTEC": [f"/O.NEW.KAKQ.TO.W.{num}.261227T0515Z-261227T0545Z/"], "tornadoDetection": ["RADAR INDICATED"]}, **k}}
+
+def msgs(f):
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"features": [f]}))) as c: return [T.messages(w) for w in await T.active(c)]
+    return asyncio.run(go())
+
+def test_words():
+    m = msgs(feat())[0]; print(*m, sep="\n")
+    assert m[0].startswith("TORNADO WARNING: Wicomico County, in effect until ") and m[-1] == SENT
+    assert m[1] == "At 12:15 AM, a severe thunderstorm capable of producing a tornado was located over Fruitland, or near Salisbury, moving east at 35 mph."
+    assert "Salisbury around 12:25 AM" in m[2] and all(len(x) <= 200 for x in m)
+
+def test_long_and_odd():
+    long = TEXT.replace("Fruitland", "Fruitland and " + "Eden and " * 40)
+    for t in (long, "", "Tornado."):
+        m = msgs(feat(text=t, counties=("Wicomico", "Worcester", "Kent (DE)")))[0]
+        assert all(0 < len(x) <= 200 for x in m) and m[-1] == SENT and "Kent, DE; Wicomico; Worcester Counties" in m[0]
+
+def test_ignored():
+    assert msgs(feat(status="Test")) == msgs(feat(messageType="Cancel")) == msgs(feat(mins=-1)) == msgs(feat(geocode={"SAME": ["024003"]})) == []
+
+def bot(tmp_path, monkeypatch, alerts, posts, fail=0, live=True, practice=False):
+    monkeypatch.setattr(B, "HOME", tmp_path); n = {"f": fail}
+    async def nap(*a): pass
+    monkeypatch.setattr(B.asyncio, "sleep", nap)
+    def h(r):
+        if "weather.gov" in r.url.host: return httpx.Response(200, json={"features": alerts})
+        if "liveBroadcasts" in r.url.path: return httpx.Response(200, json={"items": [{"snippet": {"title": "Map", "liveChatId": "C"}}] if live else []})
+        if n["f"]: n["f"] -= 1; return httpx.Response(429, json={"error": {"errors": [{"reason": "rateLimitExceeded"}]}})
+        posts.append(json.loads(r.content)["snippet"]["textMessageDetails"]["messageText"]); return httpx.Response(200, json={})
+    return B.Bot(CFG, practice, lambda: "T", None, httpx.AsyncClient(transport=httpx.MockTransport(h)))
+
+def test_posting(tmp_path, monkeypatch):
+    posts, alerts = [], [feat()]
+    async def go():
+        b = bot(tmp_path, monkeypatch, alerts, posts, fail=2); await b.tornado_step(); n = len(posts); assert n == 4 and posts[-1] == SENT
+        await b.tornado_step(); assert len(posts) == n                                         # once
+        b = bot(tmp_path, monkeypatch, alerts, posts); await b.tornado_step(); assert len(posts) == n  # not again after a restart
+        alerts[0] = feat(id="b", text=TEXT.replace("Fruitland", "Willards")); await b.tornado_step(); assert len(posts) == n    # update too soon
+        b.state["tornado"]["KAKQ.0012.2026"]["at"] -= 600; await b.tornado_step(); assert len(posts) == 2 * n and "Willards" in posts[n + 1]
+        alerts.append(feat(id="c", num="0013", counties=("Sussex",))); await b.tornado_step(); assert "Sussex County" in posts[2 * n]   # a second warning
+    asyncio.run(go())
+
+def test_waits_for_stream_and_practice(tmp_path, monkeypatch):
+    async def go():
+        posts = []; b = bot(tmp_path, monkeypatch, [feat()], posts, live=False); await b.tornado_step(); assert posts == []
+        b.chat = "C"; await b.tornado_step(); assert len(posts) == 4                        # goes out once the stream is live
+        (tmp_path / "modbot-state.json").unlink(); posts = []; b = bot(tmp_path, monkeypatch, [feat()], posts, practice=True); await b.tornado_step(); assert posts == []
+    asyncio.run(go())

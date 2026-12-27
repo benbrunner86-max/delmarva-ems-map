@@ -8,6 +8,10 @@ welcome: >-
   Welcome to Delmarva Incidents Now! No inappropriate language, hate speech, ALL CAPS or criticism of
   EMS, police or first responders. Personal information regarding incidents will be deleted. Thanks!
 
+# Tornado Warnings for the covered counties, posted as soon as the National Weather Service issues them
+tornado_warnings: true
+tornado_update_minutes: 8    # at most this often when the storm's position is updated
+
 # Turn any rule off with false.
 rules:
   curse: true          # curse words
