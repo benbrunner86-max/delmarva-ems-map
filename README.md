@@ -99,10 +99,10 @@ for Somerset.
 - **Ice:** roads turn blue only when ice is actually reported. That happens when a road weather
   station reads pavement at or below 32°F with precipitation falling or frost forming, or when
   an SHA maintenance shop reports snow/ice coverage on roads in its county.
-- **Traffic colors:** these come from Maryland CHART's highway speed sensors and use CHART's own
-  thresholds: green is 50+ mph, yellow is 30–49 mph, red is under 30 mph. The map colors
-  about 2 km of highway on each side of a sensor. Sensors on the Eastern Shore are mostly on
-  US 50, US 301 and US 13. Back roads have no speed data, so they stay uncolored.
+- **Traffic colors:** with a TomTom key, every road is colored by how traffic compares with that
+  road's normal speed (green moving, yellow slower, red heavy), refreshed every 10 minutes and
+  hidden when zoomed all the way out. Without a key, highways near Maryland CHART speed sensors
+  are colored instead: green 50+ mph, yellow 30–49 mph, red under 30 mph.
 - **Weather crawl:** the bar along the bottom shows the current temperature for two towns in each
   county, from Open-Meteo (free, no key). It updates every 10 minutes.
 - **Watches and warnings:** these come from the National Weather Service (api.weather.gov) and are
