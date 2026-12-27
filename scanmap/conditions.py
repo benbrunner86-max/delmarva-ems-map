@@ -47,10 +47,23 @@ CRAWL_TOWNS = {
     "Caroline": ["Denton", "Federalsburg"], "Kent": ["Chestertown", "Rock Hall"],
     "Dorchester": ["Cambridge", "Hurlock"], "Wicomico": ["Salisbury", "Delmar"],
     "Somerset": ["Princess Anne", "Crisfield"], "Cecil": ["Elkton", "North East"],
-    "Worcester": ["Ocean City", "Snow Hill", "Pocomoke City"], "New Castle": ["Newark", "Smyrna"],
-    "Kent (DE)": ["Dover", "Milford"], "Sussex": ["Georgetown", "Rehoboth Beach", "Seaford"],
+    "Worcester": ["Ocean City", "Snow Hill", "Pocomoke City"], "New Castle": ["Newark"],
+    "Kent (DE)": ["Dover", "Milford", "Smyrna"], "Sussex": ["Georgetown", "Rehoboth Beach", "Seaford"],
     "Accomack": ["Accomac", "Chincoteague"], "Northampton": ["Eastville", "Cape Charles"],
 }
+
+
+def crawl_points() -> list[tuple]:
+    """(county, town, lat, lon) of each crawl town. A town missing from its county's list is skipped with a
+    warning: one wrong entry must not stop the ice check or the temperatures."""
+    out = []
+    for cty, ts in CRAWL_TOWNS.items():
+        for t in ts:
+            if t in TOWNS.get(cty, {}):
+                out.append((cty, t, *TOWNS[cty][t]))
+            else:
+                log.warning("%s isn't listed as a town in %s: left out of the weather checks", t, cty)
+    return out
 
 
 PUBLIC_EVENTS = {"Child Abduction Emergency": "amber", "Blue Alert": "blue"}
@@ -366,7 +379,7 @@ class Conditions:
                     log.debug("station %s: %s", st, e)
         if len(out) < 4:                                   # most stations quiet: try Open-Meteo
             try:
-                pts = [(c_, t, *TOWNS[c_][t]) for c_, towns in CRAWL_TOWNS.items() for t in towns]
+                pts = crawl_points()
                 params = {"latitude": ",".join(str(p[2]) for p in pts), "longitude": ",".join(str(p[3]) for p in pts),
                           "current": "temperature_2m", "temperature_unit": "fahrenheit"}
                 async with httpx.AsyncClient(timeout=20) as c:
@@ -664,7 +677,7 @@ async def ice(self) -> bool:
                 if lat is None or not (b[0] <= lat <= b[1] and b[2] <= lon <= b[3]):
                     continue
                 stations.append(r)
-        towns = [(cty, t, *TOWNS[cty][t]) for cty, ts in CRAWL_TOWNS.items() for t in ts]
+        towns = crawl_points()
         # only ask the weather service when it could be freezing somewhere (saves requests)
         cold_station = any((_deg(r.get("pavementTemp")) or 99) <= 34 or (_deg(r.get("airTemp")) or 99) <= 34
                            for r in stations)
