@@ -59,6 +59,9 @@ header h1 .now{background:#ff5c3a;color:#fff;font-size:13px;font-weight:800;lett
 #musicBtn{margin-left:auto;background:none;border:1px solid var(--line);border-radius:6px;color:var(--dim);font:600 13px/1 inherit;padding:8px 10px;min-height:34px}
 #musicBtn[aria-pressed=true]{border-color:var(--sky);color:var(--ink)}
 #musicBtn:not([hidden]) + #mode{margin-left:0}
+.leaflet-popup-content .lvl{margin:7px 0 2px;padding:2px 0 2px 9px;border-left:3px solid;font-size:13px;line-height:1.35}
+.leaflet-popup-content .lvl span{display:block;color:var(--dim)}
+html.fit169 .leaflet-popup-content .lvl{font-size:16.5px}
 /* tides and sun, beside the music button */
 #sky{margin-left:auto;display:grid;grid-template-columns:18px auto;column-gap:7px;row-gap:3px;align-items:center;font-size:13px;line-height:1.25;color:var(--dim);white-space:nowrap}
 #sky b{color:var(--ink);font-weight:600}
@@ -1207,6 +1210,26 @@ function outFor(i) {
   const m = Math.max(1, Math.round((Date.now() / 1000 - (i.first_called || 0)) / 60));
   return m < 60 ? `${m} min so far` : `${Math.floor(m / 60)} hr${m % 60 ? ' ' + (m % 60) + ' min' : ''} so far`;
 }
+// ---- medical dispatch levels: what Alpha, Delta and so on mean, under the call in its pop-up
+const LEVELS = {
+  O: ['Omega', 'Lowest priority / minor public assist or transfer', 'BLS, non-emergency', '#8fa3b8'],
+  A: ['Alpha', 'Non-life-threatening, low priority', 'BLS, usually non-emergency', '#5fd39a'],
+  B: ['Bravo', 'Possibly life-threatening / urgent', 'BLS (often with first responders), emergency', '#ffd23f'],
+  C: ['Charlie', 'Potentially life-threatening', 'Advanced Life Support (ALS), emergency ("hot")', '#ff9d3c'],
+  D: ['Delta', 'Life-threatening', 'ALS + first responders, emergency', '#ff6b4a'],
+  E: ['Echo', 'Imminent death / cardiac or respiratory arrest', 'Closest ALS + multiple units, emergency', '#ff2d2d'],
+};
+// The level named in a call's title: "Medical-Delta", "MED-ECHO", "MED/LOCAL-B", or a dispatch code such as "17-B-1" or
+// "10 D-2 Chest Pain". Fire calls use the same letters for something else, so they get none.
+function callLevel(nature) {
+  const n = String(nature || '');
+  if (/\b(fire|smoke|gas|alarms?|hazmat|wires|explosion|odor|box)\b/i.test(n)) return null;
+  const m = n.match(/\b(omega|alpha|bravo|charlie|delta|echo)\b/i) || n.match(/^\s*\d{1,3}[ -]?([OABCDE])[ -]?\d{1,2}[A-Za-z]?\b/)
+         || n.match(/\b(?:med|medical|ems|local|rescue)-([OABCDE])\b/i);
+  return m ? LEVELS[m[1][0].toUpperCase()] : null;
+}
+const levelHtml = i => { const l = callLevel(i.nature);
+  return l ? `<div class="lvl" style="border-color:${l[3]}"><b style="color:${l[3]}">${l[0]}:</b> ${esc(l[1])}<span>${esc(l[2])}</span></div>` : ''; };
 function popupHtml(i) {
   const status = i.phase === 'cleared' ? (i.status === 'Inactive' ? '<span class="tag idle">Inactive · no recent updates</span>'
                : `<span class="tag">${i.status === 'Ended' ? 'Ended' : 'Cleared'} ${esc(i.cleared_local || '')}</span>`)
@@ -1219,7 +1242,7 @@ function popupHtml(i) {
     ${locLine(i)}
     <div class="meta">${i.category === 'power' ? `Out since ${esc(i.first_called_local)} · ${outFor(i)} · ZIP-code area`
                                                : `First called ${esc(i.first_called_local)}${i.precision !== 'street' ? ' · approximate location' : ''}`}</div>
-    ${i.phase === 'traffic' || !i.details ? '' : `<div class="det">${esc(i.details)}</div>`}${status}${alsoHtml(i)}`;
+    ${i.phase === 'traffic' || !i.details ? '' : `<div class="det">${esc(i.details)}</div>`}${i.phase === 'traffic' ? '' : levelHtml(i)}${status}${alsoHtml(i)}`;
 }
 
 // The call list always shows the newest calls first: it stays scrolled to the top, even while the map
