@@ -1491,6 +1491,10 @@ function musicNext() {
     for (let i = o.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [o[i], o[j]] = [o[j], o[i]]; }
     if (o.length > 1 && o[0] === last) o.push(o.shift());      // never the same song twice in a row
     music.order = o; music.n = 0; }
+  if (music.n === music.order.length - 1)                    // near the end of a pass: pick up songs added or removed since
+    fetch('music/list.json', {cache:'no-store'}).then(r => r.ok ? r.json() : null).then(l => {
+      if (l && l.length && l.map(t => t.file).join() !== music.list.map(t => t.file).join()) { music.list = l; music.order = []; music.n = 0; }
+    }).catch(() => {});
   const t = music.list[music.order[music.n++]];
   music.audio.src = 'music/' + encodeURIComponent(t.file);
   musicCredit(t);
