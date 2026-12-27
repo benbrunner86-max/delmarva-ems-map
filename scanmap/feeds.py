@@ -610,6 +610,8 @@ _RL_STREET = re.compile(r"(\d{1,6}(?:-\d+)?\s+(?:[NSEW]\.?\s+)?[A-Za-z.' ]+?\s(?
                         r"Way|Hwy|Highway|Blvd|Pl|Place|Byp|Pike|Cir|Ter|Pkwy|Trl|Sq)\b(?:\s+[NSEW]\b)?)", re.I)
 
 
+from .incidents import trim_site  # noqa: E402
+
 _RL_DATE = re.compile(r"\b(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,?\s+([A-Z][a-z]+),?\s+(\d{1,2}),?\s+(\d{4})\s*@\s*(\d{1,2}):(\d{2})")
 _RL_LABELS = r"(?:Nature|Location|Address|City|Cross Streets)"
 _RL_STOP = re.compile(r"\s*(?:" + _RL_LABELS + r"\s*:|Date\s*:|Show On Map|Show Map|Map it|Details|Go Back|View All|"
@@ -650,6 +652,9 @@ def parse_run_log(page: str) -> list[dict]:
                "minute": int(m.group(5)), "nature": f["nature"], "location": f.get("location", ""),
                "address": f.get("address", ""), "city": f.get("city", ""), "cross": f.get("cross streets", ""),
                "details": dets, "when": f"{m.group(1)}, {m.group(2)} {m.group(3)} @ {m.group(4)}:{m.group(5)}"}
+        rec.update({x: trim_site(rec[x]) for x in ("nature", "location", "address", "city", "cross")})
+        if not rec["nature"]:
+            continue
         k = (m.group(0), rec["nature"].lower(), rec["address"].lower())
         if k in seen:
             continue
@@ -704,6 +709,9 @@ def _parse_short_run_log(text: str) -> list[dict]:
                "minute": int(m.group(4)), "nature": f["nature"], "location": f.get("location", ""),
                "address": f.get("address", ""), "city": "", "cross": "", "details": [],
                "when": f"{m.group(1)}, {m.group(2)} {year} @ {m.group(3)}:{m.group(4)}"}
+        rec.update({x: trim_site(rec[x]) for x in ("nature", "location", "address", "city", "cross")})
+        if not rec["nature"]:
+            continue
         k = (m.group(0), rec["nature"].lower(), rec["address"].lower())
         if k not in seen:
             seen.add(k)

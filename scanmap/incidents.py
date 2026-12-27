@@ -33,7 +33,20 @@ def is_safety_notice(*texts: str) -> bool:
     return bool(_SAFETY.search(" ".join(t or "" for t in texts)))
 
 
+# where a fire company's website takes over from the call: its menu, footer, page numbers, radio player.
+# The last call on a run-log page can run into these.
+_SITE = re.compile(r"\s*(?:\bMembers?\s+(?:Links|Only|Login)\b|\bLinks\s+Backstage\b|\bBackstage\b|\bDEMRS\b|\bE-?mail\s+Follow\b"
+                   r"|\b(?:Follow|Like|Find|Visit) us on\b|\bP\.?\s?O\.? Box\b|©|\bCopyright\b|\bAll rights reserved\b|\bPowered by\b"
+                   r"|\bWeb ?site (?:by|design)|\bPrivacy Policy\b|\bSite ?map\b|\bL ?ive D ?ispatch\b|\bListen to live\b|\bLive fireground\b).*$", re.I | re.S)
+_PAGES = re.compile(r"(?:^|\s+)1 2 3 4(?: \d{1,2})*(?=,|\s*$)")      # "1 2 3 4 5 6": links to more pages of the log
+
+
+def trim_site(text: str) -> str:
+    return _PAGES.sub("", _SITE.sub("", text or "")).rstrip(" ,|·:-")
+
+
 def spell_out(text: str) -> str:
+    text = trim_site(text) if _SITE.search(text or "") or _PAGES.search(text or "") else text
     for pat, words in _SPELL_OUT:
         text = pat.sub(words, text or "")
     return text
@@ -292,6 +305,9 @@ class IncidentBoard:
                 for k in ("nature", "details", "label"):
                     if rec.get(k):
                         rec[k] = clean_details(rec[k]) if k == "details" else title_text(rec[k])
+                for e in rec.get("reports") or []:
+                    if isinstance(e, dict) and isinstance(e.get("text"), str):
+                        e["text"] = spell_out(e["text"])
                 # a crash report already attached to a call with no details says what it is
                 if is_vague(rec.get("nature", "")) and any(str(e.get("text", "")).startswith("Crash (traffic report)")
                                                            for e in rec.get("reports") or []):
