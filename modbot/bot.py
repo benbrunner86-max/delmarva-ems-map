@@ -23,7 +23,8 @@ log = logging.getLogger("modbot")
 API = "https://www.googleapis.com/youtube/v3/"
 COST = {"read": 5, "write": 20, "lookup": 1}
 HOME = Path(os.environ.get("MODBOT_DIR") or Path.home())
-KEEP_FOR_TORNADOES = 400          # units chat reading may never use: about 4 tornado warnings
+KEEP_FOR_TORNADOES = 1000         # units chat reading may never use: 50 tornado messages
+TORNADO_FIRST = 2500              # during a warning, moderation pauses below this many units
 LOCAL = Path(os.environ.get("MODBOT_CONFIG") or "/etc/delmarva-modbot.yaml")
 
 
@@ -111,6 +112,7 @@ class Bot:
         self.chat = self.page = None
         self.chat_checked = self.last_message = 0.0
         self.min_wait = 0.0
+        self.tornado_now = False
         self.seen: dict[str, None] = {}
 
     def save(self):
@@ -229,12 +231,14 @@ class Bot:
         if self.quota.left < COST["read"] + KEEP_FOR_TORNADOES:
             log.warning("Today's YouTube allowance is used up; back after midnight Pacific")
             return min(self.quota.seconds_left + 60, 1800)
+        if self.tornado_now and self.quota.left < TORNADO_FIRST:
+            return 30                       # units are short during a warning: they go to the warning, chat waits
         if time.time() - self.chat_checked > (600 if self.chat else 300):
             await self.find_chat()
         if not self.chat:
             return 300
         await self.moderate(await self.read())
-        if self.chat:
+        if self.chat and not self.tornado_now:              # no welcome message in the middle of a warning
             await self.welcome()
         active = time.time() - self.last_message < self.cfg["stay_fast_minutes"] * 60
         return max(self.min_wait, next_wait(self.quota, self.cfg, active))
@@ -252,28 +256,50 @@ class Bot:
                 await asyncio.sleep(2 * (attempt + 1))
 
     async def tornado_step(self):
-        """Posts each new Tornado Warning, and again when the weather service updates where the storm is
-        (at most every 8 minutes). What was posted is saved, so a restart doesn't repeat or skip messages."""
+        """Posts each new Tornado Warning in full, each weather service update as soon as it's out, and an
+        estimated position in between. What was posted is saved: a restart doesn't repeat or skip messages."""
         done = self.state.setdefault("tornado", {})
-        for w in await tornado.active(self.http):
+        warnings = await tornado.active(self.http)
+        self.tornado_now = bool(warnings)
+        for w in warnings:
             d, now = done.get(w["key"]), time.time()
-            if d and not d["todo"] and (d["id"] == w["id"] or now - d["at"] < self.cfg["tornado_update_minutes"] * 60):
-                continue
-            if not d or not d["todo"] or d["id"] != w["id"]:                   # new or updated (newest facts replace old)
-                d = done[w["key"]] = {"id": w["id"], "at": now, "todo": tornado.messages(w)}
+            if not d or d["id"] != w["id"]:                       # new or updated: the newest facts replace what's unsent
+                d = done[w["key"]] = {"id": w["id"], "at": now, "todo": tornado.messages(w), "counties": w["counties"],
+                                      "track": tornado.motion(w["params"]), "spot_at": now, "gone": 0}
                 log.info("Tornado Warning for %s", ", ".join(w["counties"]))
-            if self.practice:
+            elif not d["todo"] and d.get("track") and now - d.get("spot_at", 0) >= self.cfg["tornado_position_minutes"] * 60:
+                d["spot_at"] = now
+                spot = tornado.estimate(d["track"], now)
+                d["todo"] = [spot] if spot else []
+            d["gone"] = 0
+            await self.send_tornado(d)
+        # over: gone from the weather service's list for a full minute, and nothing else covers those counties
+        here = {w["key"] for w in warnings}
+        still = {c for w in warnings for c in w["counties"]}
+        for key, d in list(done.items()):
+            if key in here or d.get("over"):
+                if d.get("over") and time.time() - d["at"] > 86400:
+                    del done[key]
+                continue
+            d["gone"] = d.get("gone", 0) + 1
+            if d["gone"] >= 6:
+                left = [c for c in d.get("counties", []) if c not in still]
+                d.update(over=True, todo=[tornado.over(left)] if left and time.time() - d["at"] < 3 * 3600 else [])
+                await self.send_tornado(d)
+
+    async def send_tornado(self, d):
+        if self.practice:
+            if d["todo"]:
                 log.info("Would post: %s", " | ".join(d["todo"]))
-                d["todo"] = []
-            elif not self.chat:
-                await self.find_chat()
-            while d["todo"] and self.chat:
-                await self.say(d["todo"][0])
-                d["todo"].pop(0)
-                self.save()
-                await asyncio.sleep(1)
-        for k in [k for k, d in done.items() if time.time() - d["at"] > 86400]:
-            del done[k]
+            d["todo"] = []
+            return
+        if d["todo"] and not self.chat:
+            await self.find_chat()
+        while d["todo"] and self.chat:
+            await self.say(d["todo"][0])
+            d["todo"].pop(0)
+            self.save()
+            await asyncio.sleep(.5)
 
     async def watch_tornadoes(self):
         while True:
@@ -287,7 +313,8 @@ class Bot:
                     self.chat = self.page = None                  # the broadcast may have changed: look it up again
             except Exception as e:
                 log.warning("Tornado check failed: %s: %s", type(e).__name__, e)
-            await asyncio.sleep(30)
+            pending = any(d["todo"] or 0 < d.get("gone", 0) < 6 for d in self.state.get("tornado", {}).values())
+            await asyncio.sleep(10 if self.tornado_now or pending else 15)
 
     async def run(self):
         await asyncio.gather(self.moderate_forever(), self.watch_tornadoes())

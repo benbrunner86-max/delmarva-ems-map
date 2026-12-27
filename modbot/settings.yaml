@@ -10,7 +10,7 @@ welcome: >-
 
 # Tornado Warnings for the covered counties, posted as soon as the National Weather Service issues them
 tornado_warnings: true
-tornado_update_minutes: 8    # at most this often when the storm's position is updated
+tornado_position_minutes: 2  # an estimated storm position this often between the weather service's own updates
 
 # Turn any rule off with false.
 rules:

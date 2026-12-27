@@ -49,3 +49,14 @@ def test_tides(monkeypatch):
     assert c.state["tides"][0]["tides"][0] == {"t": 1798362840, "k": "H"}
     assert asyncio.run(c.tides()); assert len(c.state["tides"]) == n and calls[n:] == ["8571892"]      # only the one that failed
     assert not asyncio.run(c.tides())
+
+@pytest.mark.parametrize("text,want", [
+ ("* WHAT...One to two feet of inundation above ground level expected in low-lying areas", "1 to 2 feet of water above ground"),
+ ("Up to one half foot of inundation above ground level", "1/2 foot of water above ground"), ("Peak storm surge inundation of 3 to 5 feet above ground", "3 to 5 feet of water above ground"),
+ ("Up to 1 foot of inundation above ground level", "1 foot of water above ground"), ("Tides 2 feet above normal", "")])
+def test_surge_note(text, want): assert C.surge_note(text) == want
+
+def test_surge_alerts(monkeypatch):
+    names = ["Storm Surge Warning", "Storm Surge Watch", "Coastal Flood Advisory", "Coastal Flood Watch", "Coastal Flood Warning"]; fip = next(k for k, v in C.COUNTY_FIPS.items() if v == "Somerset")
+    web(monkeypatch, lambda r: httpx.Response(200, json={"features": [{"geometry": {"type": "Polygon", "coordinates": [[[-75.9, 38.0], [-75.8, 38.0], [-75.8, 38.1], [-75.9, 38.0]]]}, "properties": {"id": n, "event": n, "geocode": {"SAME": [fip]}, "description": "2 to 4 feet of inundation above ground level"}} for n in names] if r.url.params.get("area") == "MD" else []}))
+    c = cond(); asyncio.run(c.alerts()); assert {a["event"] for a in c.state["alerts"]} == set(names) and all(a["note"] == "2 to 4 feet of water above ground" for a in c.state["alerts"])

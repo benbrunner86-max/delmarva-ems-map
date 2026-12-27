@@ -647,8 +647,8 @@ const WX_COLORS = {
 // tropical, flood and blizzard watches, and winter weather advisories, are always drawn, listed and toured too
 const bigWatch = a => a.kind === 'watch' && /^(Hurricane|Tropical Storm|Storm Surge|Typhoon|Flood|Flash Flood|Coastal Flood|Blizzard) Watch$/.test(a.event || '');
 const shownAlways = a => a.kind === 'warning' || bigWatch(a) || a.event === 'Winter Weather Advisory';
-// heat, freeze and frost, fog, and air quality: always in the crawl, along with the temperatures
-const everyday = a => /\b(Heat|Freeze|Frost|Fog|Smoke|Air Quality|Air Stagnation)\b/.test(a.event || '');
+// heat, freeze and frost, fog, air quality, storm surge and coastal flooding: always in the crawl, along with the temperatures
+const everyday = a => /\b(Heat|Freeze|Frost|Fog|Smoke|Air Quality|Air Stagnation|Storm Surge|Coastal Flood)\b/.test(a.event || '');
 const AIR = [[/Code Maroon/, '#a0243c'], [/Code Purple/, '#a45cc0'], [/Code Red/, '#ff3b3b']];      // the air quality index's own colors
 const wxColor = a => (a.event === 'Air Quality Alert' && (AIR.find(x => x[0].test(a.note || '')) || [])[1]) || WX_COLORS[a.event] || (a.kind === 'warning' ? '#ff3b3b' : a.kind === 'watch' ? '#ffd23f' : '#9ad0ff');
 // dark text on light badges, white text on dark ones

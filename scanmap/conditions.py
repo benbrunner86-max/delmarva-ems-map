@@ -73,6 +73,19 @@ def fog_note(text: str) -> str:
     return f"visibility {before + ' ' if before else ''}{n} {unit}{' or less' if m.group(4) else ''}"
 
 
+def surge_note(text: str) -> str:
+    """'...one to two feet of inundation above ground level' -> '1 to 2 feet of water above ground' (surge, coastal floods)."""
+    import re
+    n = {"one half": "1/2", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10"}
+    num = r"(\d+(?:\.\d+)?|" + "|".join(n) + r")"
+    t = re.sub(r"[\s-]+", " ", (text or "").lower())
+    m = re.search(num + r"(?: to " + num + r")? (foot|feet|ft)\b(?: of)?(?: \w+){0,2}? above ground", t)
+    if not m:
+        return ""
+    a, b = n.get(m.group(1), m.group(1)), n.get(m.group(2), m.group(2))
+    return f"{a + ' to ' + b if b else a} {'foot' if not b and a in ('1', '1/2') else 'feet'} of water above ground"
+
+
 def air_note(text: str) -> str:
     """'CODE ORANGE AIR QUALITY ALERT ...' -> 'Code Orange: unhealthy for sensitive groups'."""
     import re
@@ -646,7 +659,8 @@ class Conditions:
                 seen.add(p.get("id"))
                 words = " ".join(str(p.get(k) or "") for k in ("headline", "description", "instruction"))
                 note = air_note(words) if event == "Air Quality Alert" else \
-                    fog_note(p.get("description") or "") if "Fog" in event else ""
+                    fog_note(p.get("description") or "") if "Fog" in event else \
+                    surge_note(p.get("description") or "") if ("Storm Surge" in event or "Coastal Flood" in event) else ""
                 out.append({"id": p.get("id"), "note": note, "event": event, "kind": kind, "counties": counties,
                             "marine": is_marine, "where": where, "zones": (not is_marine) and zone_based,
                             "headline": p.get("headline", ""), "ends": p.get("ends") or p.get("expires"),

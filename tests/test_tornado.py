@@ -58,15 +58,51 @@ def bot(tmp_path, monkeypatch, alerts, posts, fail=0, live=True, practice=False)
         posts.append(json.loads(r.content)["snippet"]["textMessageDetails"]["messageText"]); return httpx.Response(200, json={})
     return B.Bot(CFG, practice, lambda: "T", None, httpx.AsyncClient(transport=httpx.MockTransport(h)))
 
+def track(lat=38.33, lon=-75.65, ago=0): return {"VTEC": ["/O.NEW.KAKQ.TO.W.0012.261227T0515Z-261227T0545Z/"], "eventMotionDescription": [f"{dt.datetime.fromtimestamp(time.time()-ago, dt.timezone.utc).isoformat()}...storm...270DEG...30KT...{lat},{lon}"]}
+
 def test_posting(tmp_path, monkeypatch):
-    posts, alerts = [], [feat()]
+    posts, alerts = [], [feat(parameters=track())]
     async def go():
-        b = bot(tmp_path, monkeypatch, alerts, posts, fail=2); await b.tornado_step(); n = len(posts); assert n == 4 and posts[-1] == SENT
+        b = bot(tmp_path, monkeypatch, alerts, posts, fail=2); await b.tornado_step(); n = len(posts); assert n == 4 and posts[-1] == SENT and b.tornado_now
         await b.tornado_step(); assert len(posts) == n                                         # once
         b = bot(tmp_path, monkeypatch, alerts, posts); await b.tornado_step(); assert len(posts) == n  # not again after a restart
-        alerts[0] = feat(id="b", text=TEXT.replace("Fruitland", "Willards")); await b.tornado_step(); assert len(posts) == n    # update too soon
-        b.state["tornado"]["KAKQ.0012.2026"]["at"] -= 600; await b.tornado_step(); assert len(posts) == 2 * n and "Willards" in posts[n + 1]
-        alerts.append(feat(id="c", num="0013", counties=("Sussex",))); await b.tornado_step(); assert "Sussex County" in posts[2 * n]   # a second warning
+        b.state["tornado"]["KAKQ.0012.2026"]["spot_at"] -= 121; await b.tornado_step(); assert len(posts) == n + 1 and "estimated storm position" in posts[-1]
+        alerts[0] = feat(id="b", text=TEXT.replace("Fruitland", "Willards"), parameters=track()); await b.tornado_step()    # the service's update: at once
+        assert len(posts) == 2 * n + 1 and "Willards" in posts[n + 2]
+        alerts.append(feat(id="c", num="0013", counties=("Sussex",))); await b.tornado_step(); assert "Sussex County" in posts[2 * n + 1]   # a second warning
+        k = len(posts); del alerts[0]
+        for _ in range(5): await b.tornado_step()
+        assert len(posts) == k; await b.tornado_step(); assert posts[k:] == ["The Tornado Warning for Wicomico is no longer in effect. Stay alert: other warnings may still be active."]
+        for _ in range(9): await b.tornado_step()
+        assert len(posts) == k + 1
+        alerts.clear()
+        for _ in range(9): await b.tornado_step()
+        assert len(posts) == k + 2 and not b.tornado_now
+    asyncio.run(go())
+
+def test_no_all_clear_if_reissued(tmp_path, monkeypatch):
+    posts, alerts = [], [feat()]
+    async def go():
+        b = bot(tmp_path, monkeypatch, alerts, posts); await b.tornado_step(); alerts[0] = feat(id="z", num="0014")
+        for _ in range(9): await b.tornado_step()
+        assert len(posts) == 8 and not any("no longer" in p for p in posts)
+    asyncio.run(go())
+
+def test_estimate():
+    mo = T.motion(track(ago=600)); assert mo["toward"] == 90 and 34 < mo["mph"] < 35
+    e = T.estimate(mo, time.time()); print(e); assert "Salisbury" in e and "moving east at 35 mph" in e and len(e) <= 200
+    assert T.estimate(mo, time.time() + 1300) == "" and T.motion({}) is None and T.motion({"eventMotionDescription": ["junk"]}) is None
+    assert T.estimate({**mo, "lat": 36.0}, time.time()) == ""
+
+def test_priorities(tmp_path, monkeypatch):
+    async def go():
+        b = bot(tmp_path, monkeypatch, [], []); b.tornado_now = True; b.quota.spend("read"); b.state["quota_used"] = 8000
+        assert await b.step() == 30                                  # short on units: chat waits
+        b.state["quota_used"] = 100; calls = []
+        async def none(): return []
+        async def hello(): calls.append(1)
+        b.chat = "C"; b.chat_checked = time.time(); b.read = none; b.welcome = hello
+        await b.step(); assert calls == []; b.tornado_now = False; await b.step(); assert calls == [1]
     asyncio.run(go())
 
 def test_waits_for_stream_and_practice(tmp_path, monkeypatch):

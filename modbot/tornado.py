@@ -1,16 +1,18 @@
 """Tornado Warnings in the live chat: which county, where the storm is, until when, and to take shelter.
 
-Read straight from the National Weather Service every 30 seconds, separately from the chat moderation, so a
+Read straight from the National Weather Service every 15 seconds (10 during a warning), separately from the chat moderation, so a
 quiet chat or a busy day never delays one. YouTube allows 200 characters a message, so each warning is
 a few messages posted one after another.
 """
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 from zoneinfo import ZoneInfo
 
 from scanmap.conditions import COUNTY_FIPS, NWS_HEADERS
+from scanmap.places import MAIN_TOWNS
 
 URL = "https://api.weather.gov/alerts/active"
 SHELTER = ("TAKE SHELTER IMMEDIATELY! Get to the lowest and innermost area of the building you are in. "
@@ -92,3 +94,58 @@ def messages(w: dict) -> list[str]:
     if path:
         out += _pieces(re.sub(r"\.\.\.\s*", ": ", _clock(path), count=1))[:2]
     return out + [SHELTER]
+
+
+# ---------------------------------------------------------------- where the storm is between updates
+_POINTS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"]
+
+
+def _compass(deg: float) -> str:
+    return _POINTS[round(deg % 360 / 45) % 8]
+
+
+def motion(params: dict) -> dict | None:
+    """The storm track the weather service sends with each warning, such as
+    '2026-12-27T05:15:00-00:00...storm...264DEG...30KT...38.33,-75.62' (264 is where it comes FROM)."""
+    for v in params.get("eventMotionDescription") or []:
+        m = re.match(r"\s*(\S+?)\.\.\.\w+\.\.\.(\d+)DEG\.\.\.(\d+)KT\.\.\.(.+)", v)
+        pts = [(float(a), float(b)) for a, b in re.findall(r"(-?\d+\.\d+),\s*(-?\d+\.\d+)", m.group(4))] if m else []
+        if not pts:
+            continue
+        try:
+            at = dt.datetime.fromisoformat(m.group(1).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            continue
+        return {"at": at, "toward": (int(m.group(2)) + 180) % 360, "mph": int(m.group(3)) * 1.15078,
+                "lat": sum(p[0] for p in pts) / len(pts), "lon": sum(p[1] for p in pts) / len(pts)}
+    return None
+
+
+def estimate(mo: dict, now: float) -> str:
+    """One message: about where the storm should be now, if it kept the course and speed last reported.
+    Empty when that report is too old to go by (20 minutes) or the storm is far from any town."""
+    age = now - mo["at"]
+    if not 0 <= age <= 20 * 60:
+        return ""
+    far, th = mo["mph"] * age / 3600, math.radians(mo["toward"])
+    lat = mo["lat"] + far * math.cos(th) / 69.0
+    lon = mo["lon"] + far * math.sin(th) / (69.17 * math.cos(math.radians(mo["lat"])))
+    best = min((math.hypot((lat - la) * 69.0, (lon - lo) * 69.17 * math.cos(math.radians(la))), t, la, lo)
+               for ts in MAIN_TOWNS.values() for t, (la, lo) in ts.items())
+    miles, town, la, lo = best
+    if miles > 15:
+        return ""
+    if miles < 1.5:
+        where = f"near {town}"
+    else:
+        way = _compass(math.degrees(math.atan2((lon - lo) * math.cos(math.radians(la)), lat - la)))
+        where = f"about {round(miles)} miles {way} of {town}"
+    move = f"moving {_compass(mo['toward'])} at {round(mo['mph'] / 5) * 5} mph" if mo["mph"] >= 3 else "nearly stationary"
+    clock = dt.datetime.fromtimestamp(now, ZoneInfo("America/New_York"))
+    return f"TORNADO WARNING, estimated storm position at {clock:%-I:%M %p}: {where}, {move}. Take shelter now if you are in its path."
+
+
+def over(counties: list[str]) -> str:
+    names = ", ".join(c.replace(" (DE)", ", DE") for c in counties)
+    return (f"The Tornado Warning for {names} is no longer in effect. "
+            "Stay alert: other warnings may still be active.")[:LIMIT]
