@@ -52,6 +52,9 @@ SEEDS = [
     "https://www.pvfc200.com", "https://www.marydel56.com",
 ]
 # few companies post their calls here, so a log that has gone quiet stays on the list longer: it may start again
+# corrections made by hand, kept through every search: site -> (town, county, state)
+KNOWN = {"georgetown77.com": ("Georgetown", "Sussex", "DE"), "hurlockvfc.org": ("Hurlock", "Dorchester", "MD"),
+         "eastnewmarketvfd.com": ("East New Market", "Dorchester", "MD")}
 THIN = {"Talbot", "Caroline", "Dorchester"}
 LINK_PAGES = ("/links", "/links.cfm", "/Links")
 SKIP = re.compile(r"facebook|twitter|instagram|youtube|google|broadcastify|weather|\.gov\b|\.mil\b|"
@@ -152,6 +155,8 @@ def main():
                 towns = collections.Counter(t for t, c in (run_log_town(r, county, state) for r in recs)
                                             if t and c == county)
                 town = towns.most_common(1)[0][0] if towns else ""
+            if dom in KNOWN:
+                town, county, state = KNOWN[dom]
             newest = max(times) if times else 0
             title = re.search(r"<title>(.*?)</title>", page, re.S | re.I)
             name = re.split(r"\s+[-|–]\s+", " ".join(title.group(1).split()))[0] if title else dom
