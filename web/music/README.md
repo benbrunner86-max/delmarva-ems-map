@@ -7,6 +7,10 @@ Attribution 4.0). Those may be used outside YouTube as long as the artist is cre
 shows the credit while each track plays. Tracks with the standard Audio Library license are for
 YouTube videos only, so don't add them.
 
+**Stream-only songs:** standard-license tracks may play in the YouTube stream. Put those on the map server
+in `/var/lib/delmarva/stream-music` (`sudo bash tools/add_stream_music.sh <folder>`), never in this
+public repository. Only the stream's view of the map plays them; the regular map page doesn't.
+
 List each track's credit in `credits.json`, keyed by file name, for example:
 
     {"Quiet Morning.mp3": {"title": "Quiet Morning", "artist": "Example Artist",

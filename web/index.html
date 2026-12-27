@@ -1487,7 +1487,10 @@ function musicCredit(t) {
 function musicNext() {
   if (!music.list.length) return;
   if (music.n >= music.order.length) {               // reshuffle after each pass through the playlist
-    music.order = music.list.map((_, k) => k).sort(() => Math.random() - .5); music.n = 0; }
+    const last = music.order[music.order.length - 1], o = music.list.map((_, k) => k);
+    for (let i = o.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [o[i], o[j]] = [o[j], o[i]]; }
+    if (o.length > 1 && o[0] === last) o.push(o.shift());      // never the same song twice in a row
+    music.order = o; music.n = 0; }
   const t = music.list[music.order[music.n++]];
   music.audio.src = 'music/' + encodeURIComponent(t.file);
   musicCredit(t);

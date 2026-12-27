@@ -176,3 +176,14 @@ The Broadcastify license also doesn't allow public redistribution of their audio
 - `scanmap/incidents.py`: open calls and clearing rules
 - `scanmap/places.py`: town list for all 14 counties (plus every OSM town once `tools/build_osm.py` has run)
 - `web/index.html`: the map
+
+## Live chat moderator
+
+`modbot/` moderates the YouTube live chat: an hourly welcome message, and rules that delete messages
+(see `modbot/settings.yaml`). It uses the sign-in from `tools/set_youtube.sh`. On the map server:
+
+```
+sudo bash modbot/modbot.sh practice   # only logs what it would do
+sudo bash modbot/modbot.sh review     # what it deleted (or would have), and why
+sudo bash modbot/modbot.sh on         # for real
+```

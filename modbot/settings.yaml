@@ -1,0 +1,40 @@
+# Moderator bot for the Delmarva Incidents Now live chat.
+# To change something on the server, copy only the lines you're changing into /etc/delmarva-modbot.yaml
+# (that file survives updates), then:  sudo systemctl restart delmarva-modbot
+
+welcome_every_minutes: 60
+# YouTube allows at most 200 characters in a chat message.
+welcome: >-
+  Welcome to Delmarva Incidents Now! Please keep it respectful: no inappropriate language,
+  hate speech, ALL CAPS, or criticism of EMS, fire, police or other first responders. Thank you!
+
+# Turn any rule off with false.
+rules:
+  curse: true          # curse words
+  hate: true           # slurs and hate speech
+  name: true           # full names (first + last)
+  address: true        # house / block numbers with a street (route numbers are fine)
+  vehicle: true        # car descriptions
+  plate: true          # license plates
+  political: true
+  caps: true           # more than one fully capitalized word
+  graphic: true
+  blame: true          # blames someone for an incident
+  legal: true          # ongoing legal cases
+  responders: true     # criticism of EMS, fire, police, dispatch
+
+exempt_moderators: true      # the channel itself is always exempt
+# Capitalized abbreviations that don't count as shouting:
+caps_allowed: [EMS, EMT, EMTS, ALS, BLS, CPR, AED, MVA, MVC, MVAS, LZ, FD, VFD, VFC, PD, MSP, DSP, VSP, NWS, NOAA,
+  CHART, SHA, MDOT, DELDOT, VDOT, US, USA, MD, DE, VA, RT, RTE, HWY, NB, SB, EB, WB, AM, PM, EST, EDT, ETA, TV, ID, OK,
+  SUV, RV, ATV, UTV, GPS, FAA, USCG, DNR, BBQ, QA, OC, "II", "III"]
+names_allowed: []            # full names that are fine, e.g. ["Emcee Benjammin"]
+extra_curse_words: []
+extra_political_words: []
+
+# YouTube gives each project 10,000 units a day; reading chat costs 5 each time, posting or deleting 20.
+daily_quota: 10000
+fast_seconds: 10             # how often chat is read while people are talking
+quiet_seconds: 90            # how often while nobody is
+stay_fast_minutes: 5         # keep reading fast this long after the last message
+keep_log_days: 14

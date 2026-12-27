@@ -4,6 +4,7 @@ from __future__ import annotations
 QUEUE_MAX = 20        # updates waiting for one viewer before it is dropped
 WRITE_TIMEOUT = 30    # seconds a viewer may take to accept one update
 
+import os
 import asyncio
 import json
 import re
@@ -16,6 +17,9 @@ log = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 
+# songs only the YouTube stream may play (YouTube Audio Library's standard license): kept on the server,
+# never in the public code, never on the regular map page
+STREAM_MUSIC = Path(os.environ.get("STREAM_MUSIC_DIR") or "/var/lib/delmarva/stream-music")
 PRIVATE_AUTHORS = {"Google News"}       # feeds licensed for personal use only: never on the public stream
 
 
@@ -111,10 +115,11 @@ class LiveServer:
 
     async def public_music(self, request):
         name = request.match_info["name"]
-        f = (WEB_DIR / "music" / name).resolve()
-        if f.parent != (WEB_DIR / "music").resolve() or not f.is_file():
-            raise web.HTTPNotFound()
-        return web.FileResponse(f)
+        for folder in (STREAM_MUSIC, WEB_DIR / "music"):
+            f = (folder / name).resolve()
+            if f.parent == folder.resolve() and f.is_file():
+                return web.FileResponse(f)
+        raise web.HTTPNotFound()
 
     async def events(self, request):
         resp = web.StreamResponse(headers={"Content-Type": "text/event-stream",
@@ -198,7 +203,9 @@ p.n{{color:#9db3c8;font-size:14px}}</style></head><body>
             credits = json.loads((folder / "credits.json").read_text())
         except Exception:
             credits = {}
-        files = sorted(f.name for f in folder.glob("*") if f.suffix.lower() in (".mp3", ".m4a", ".ogg", ".wav"))
+        folders = [folder, STREAM_MUSIC] if request.get("public") else [folder]      # stream-only songs: stream view only
+        files = sorted({f.name for d in folders if d.is_dir() for f in d.glob("*")
+                        if f.suffix.lower() in (".mp3", ".m4a", ".ogg", ".wav")})
         return web.json_response([{"file": f, **(credits.get(f) or {})} for f in files])
 
     async def settings(self, request):
