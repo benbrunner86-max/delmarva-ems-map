@@ -18,7 +18,7 @@ import time
 
 import httpx
 
-from .places import TOWNS
+from .places import TOWNS, in_area
 
 log = logging.getLogger(__name__)
 NWS_HEADERS = {"User-Agent": "DelmarvaEMSMap/1.0 (private incident dashboard)",
@@ -674,8 +674,8 @@ async def ice(self) -> bool:
             rows = (await c.get(self.cfg["road_weather_url"])).json().get("data") or []
             for r in rows:
                 lat, lon = r.get("lat"), r.get("lon")
-                if lat is None or not (b[0] <= lat <= b[1] and b[2] <= lon <= b[3]):
-                    continue
+                if lat is None or not (b[0] <= lat <= b[1] and b[2] <= lon <= b[3]) or not in_area(lat, lon):
+                    continue                                     # the box also takes in Harford County and beyond
                 stations.append(r)
         towns = crawl_points()
         # only ask the weather service when it could be freezing somewhere (saves requests)

@@ -1043,14 +1043,19 @@ class ScannerIntelFeed(_Poller):
 
     def _county(self, text: str, state: str) -> str:
         t = text.replace("’", "'")
+        here = {"DE": {"New Castle", "Kent (DE)", "Sussex"}, "VA": {"Accomack", "Northampton"}}
+        # only that state's own Delmarva counties (Fairfax County, VA was once taken for New Castle)
+        ok = here.get(state) or set(COUNTIES) - here["DE"] - here["VA"]
         for c in COUNTIES:
+            if c not in ok:
+                continue
             name = c.replace(" (DE)", "")
             if re.search(rf"\b{re.escape(name)}\b", t, re.I):
                 if name == "Kent":
                     return "Kent (DE)" if state == "DE" or re.search(r"\b(Delaware|DE|Dover)\b", t) else "Kent"
                 return c
         for town, c in self.towns:
-            if re.search(rf"\b{re.escape(town)}\b", t, re.I):
+            if c in ok and re.search(rf"\b{re.escape(town)}\b", t, re.I):
                 return c
         return ""
 

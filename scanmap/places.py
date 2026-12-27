@@ -218,6 +218,41 @@ def on_bay_bridge(lat, lon) -> bool:
     return 38.975 <= lat <= 39.015 and -76.415 <= lon <= -76.335
 
 
+_outlines: list | None = None
+
+
+def in_area(lat, lon, slack_miles: float = 0.2) -> bool:
+    """True for a point inside the covered counties, by the map's own county outlines (web/counties.js), with a
+    little slack because the outlines are simplified. New Castle County counts only around Newark and Smyrna."""
+    global _outlines
+    try:
+        lat, lon = float(lat), float(lon)
+    except (TypeError, ValueError):
+        return False
+    if _outlines is None:
+        import json
+        from pathlib import Path
+        s = (Path(__file__).resolve().parent.parent / "web" / "counties.js").read_text()
+        _outlines = [(c["n"], ring) for c in json.JSONDecoder().raw_decode(s[s.index("["):])[0] for ring in c["r"]]
+    if on_bay_bridge(lat, lon):
+        return True
+    for name, ring in _outlines:
+        inside, close, j = False, False, len(ring) - 1
+        for i in range(len(ring)):
+            (y1, x1), (y2, x2) = ring[j], ring[i]
+            if (y2 > lat) != (y1 > lat) and lon < (x1 - x2) * (lat - y2) / (y1 - y2) + x2:
+                inside = not inside
+            # distance in miles to this stretch of the outline
+            ax, ay, bx, by = (x1 - lon) * 53.8, (y1 - lat) * 69.0, (x2 - lon) * 53.8, (y2 - lat) * 69.0
+            dx, dy = bx - ax, by - ay
+            t = max(0.0, min(1.0, -(ax * dx + ay * dy) / ((dx * dx + dy * dy) or 1)))
+            close = close or (ax + t * dx) ** 2 + (ay + t * dy) ** 2 <= slack_miles ** 2
+            j = i
+        if (inside or close) and in_coverage(name, "", lat, lon):
+            return True
+    return False
+
+
 def in_coverage(county: str, town: str = "", lat: float | None = None, lon: float | None = None) -> bool:
     """False for a call in New Castle County that isn't in or near Newark or Smyrna."""
     t = (town or "").strip().lower()
