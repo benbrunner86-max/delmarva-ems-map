@@ -676,6 +676,19 @@ const wxWhere = a => a.marine ? (a.where || 'Bay waters')
   : `${(a.counties || []).join(', ')} ${(a.counties || []).length === 1 ? 'County' : 'Counties'}`;
 
 const alertLayer = L.layerGroup().addTo(map);
+// Two or more alerts on the same county: their colors take turns along its line, so each one can be seen.
+// Drawn county by county, each line fully covered, so the border shared with a neighbor stays tidy.
+function drawSharedLines(alerts, layer) {
+  const by = new Map();
+  for (const a of alerts) for (const r of a.rings || []) {
+    const cs = by.get(r) || by.set(r, []).get(r), c = wxColor(a);
+    if (!cs.includes(c)) cs.push(c);
+  }
+  for (const [ring, cs] of by) if (cs.length > 1) cs.forEach((c, i) =>
+    L.polygon(ring, {pane:'alertPane', color:c, weight:3, fill:false, lineCap:'butt', interactive:false,
+      dashArray:`${DASH} ${DASH * (cs.length - 1)}`, dashOffset:String(-DASH * i)}).addTo(layer));
+}
+const DASH = 14;
 function drawAlertShapes(a, layer) {
     const c = wxColor(a);
     const adv = a.kind === 'advisory';
@@ -707,6 +720,7 @@ function drawAlerts(alerts) {
     if (shownAlways(a) || minorWindow()) keyed.set(a.event, a);
     if (shownAlways(a)) drawAlertShapes(a, alertLayer);     // watches/advisories: only when the tour shows them
   }
+  drawSharedLines((alerts || []).filter(shownAlways), alertLayer);
   // legend lists only the watches and warnings in effect right now, warnings first
   const lg = document.getElementById('wxLegend');
   const RANK = {warning:0, watch:1, advisory:2};
