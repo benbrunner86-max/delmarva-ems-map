@@ -877,14 +877,14 @@ setInterval(() => { refreshRadar(); if (!radarMode) radarFrame(radarFrames.lengt
 setInterval(() => { if (!radarMode && Date.now() - radarLast >= RADAR_EVERY) radarShow(); }, 5000);
 
 // ---------- forecast radar: the next 24 hours ----------
-// Every 15 minutes, right after the radar loop, the same map plays the radar the National Weather Service's HRRR
+// Right after every radar loop, the same map plays the radar the National Weather Service's HRRR
 // computer model expects for the next 24 hours: one picture an hour, twice the speed of the radar loop. Served by the
 // Iowa Environmental Mesonet. A new model run comes out every hour and reaches 18 hours; every sixth
 // one reaches 48, and fills in the hours past the newest run. The pictures load one at a time in the background, only
 // when a new run is out, and the show is skipped when nothing is expected here or the pictures are out of date.
-const FC_BASE = 'https://mesonet.agron.iastate.edu', FC_HOURS = 24, FC_EVERY = 15 * 60e3, FC_STEP = 700, FC_HOLD = 2500;
+const FC_BASE = 'https://mesonet.agron.iastate.edu', FC_HOURS = 24, FC_STEP = 700, FC_HOLD = 2500;
 const FC_Z = 7, FC_X = [35, 38], FC_Y = [47, 50];          // the map tiles that cover the Shore and what's heading for it
-let fcFrames = [], fcLast = Date.now() - FC_EVERY, fcLayers = [], fcBusy = false;
+let fcFrames = [], fcLayers = [], fcBusy = false;
 const tileLL = (x, y) => { const n = 2 ** FC_Z; return [Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI, x / n * 360 - 180]; };
 const FC_BOUNDS = [tileLL(FC_X[0], FC_Y[1] + 1), tileLL(FC_X[1] + 1, FC_Y[0])];
 // which model run and forecast minute to use for each of the next 24 hours
@@ -939,12 +939,12 @@ async function fcLoad() {
   } catch (e) {}                                           // the service is down or mid-update: keep what we have, try again later
   fcBusy = false;
 }
-const fcReady = () => Date.now() - fcLast >= FC_EVERY - 60e3 && fcFrames.length && Date.now() - fcFrames[0].t < 2 * 3600e3
+const fcReady = () => fcFrames.length && Date.now() - fcFrames[0].t < 2 * 3600e3
   && fcFrames.some(f => f.t > Date.now() && f.wet > 60);
 function radarEnd() { if (fcReady()) forecastShow(); else radarDone(); }
 function forecastShow() {
   radarStop(); camHide();
-  radarMode = 'forecast'; fcLast = radarLast = Date.now();
+  radarMode = 'forecast'; radarLast = Date.now();
   clearTimeout(rotateTimer);
   mapEl.classList.add('radar-show', 'fc-show');
   map.flyToBounds(OVERVIEW, {duration:.6});

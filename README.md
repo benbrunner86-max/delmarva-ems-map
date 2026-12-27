@@ -103,7 +103,7 @@ for Somerset.
   road's normal speed (green moving, yellow slower, red heavy), refreshed every 10 minutes and
   hidden when zoomed all the way out. Without a key, highways near Maryland CHART speed sensors
   are colored instead: green 50+ mph, yellow 30–49 mph, red under 30 mph.
-- **Forecast radar:** every 15 minutes, after the radar loop, the next 24 hours of radar expected by the
+- **Forecast radar:** after every radar loop, the next 24 hours of radar expected by the
   NWS HRRR computer model (Iowa Environmental Mesonet, free, no key), one picture an hour at twice the
   speed of the radar loop. Skipped when no rain or snow is expected. A new call or warning ends it early.
 - **Weather crawl:** the bar along the bottom shows the current temperature for two towns in each
