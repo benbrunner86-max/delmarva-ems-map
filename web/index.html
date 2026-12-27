@@ -56,6 +56,21 @@ header h1 .now{background:#ff5c3a;color:#fff;font-size:13px;font-weight:800;lett
 #musicBtn{margin-left:auto;background:none;border:1px solid var(--line);border-radius:6px;color:var(--dim);font:600 13px/1 inherit;padding:8px 10px;min-height:34px}
 #musicBtn[aria-pressed=true]{border-color:var(--sky);color:var(--ink)}
 #musicBtn:not([hidden]) + #mode{margin-left:0}
+/* tides and sun, beside the music button */
+#sky{margin-left:auto;display:grid;grid-template-columns:18px auto;column-gap:7px;row-gap:3px;align-items:center;font-size:13px;line-height:1.25;color:var(--dim);white-space:nowrap}
+#sky b{color:var(--ink);font-weight:600}
+#sky svg{width:18px;height:18px;display:block}
+#sky #tide{min-width:255px;transition:opacity .35s}
+#sky #tide span{display:block}
+#sky[hidden]{display:none}
+#sky .off{display:none}
+#sky:not([hidden]) ~ #musicBtn,#sky:not([hidden]) ~ #mode{margin-left:0}
+/* the moon, beside the zoom buttons */
+.leaflet-left .moon{position:absolute;left:46px;top:0;display:flex;align-items:center;gap:8px;background:#0f2134e6;border:1px solid var(--line);border-radius:8px;padding:5px 10px 5px 6px;color:var(--ink);font-size:12.5px;line-height:1.2;white-space:nowrap}
+.moon svg{width:46px;height:46px;display:block}
+.moon small{display:block;color:var(--dim);font-size:11.5px}
+html.fit169 .moon{font-size:15px}
+html.fit169 .moon small{font-size:13px}
 .legend .credit{margin-top:4px;color:var(--dim);font-size:11px;max-width:220px}
 .disclaimer{background:#0b1726e6;border:1px solid #ffd23f66;border-left:3px solid #ffd23f;border-radius:6px;padding:5px 9px;max-width:330px;font-size:11.5px;line-height:1.35;color:var(--ink);margin-bottom:4px!important}
 .disclaimer b{color:#ffd23f}
@@ -66,6 +81,12 @@ html.fit169 .disclaimer{font-size:12.5px;max-width:360px}
   <div class="stat"><span class="num" id="count">0</span> calls in 24 hrs</div>
   <div class="stat"><span class="num" id="activeCount">0</span> active</div>
   <div class="stat" id="rotateInfo">Overview</div>
+  <div id="sky" hidden>
+    <svg class="tideRow" viewBox="0 0 18 18" aria-hidden="true"><path d="M1 7c2.7-3 5.3-3 8 0s5.3 3 8 0M1 13c2.700-3 5.300-3 8 0s5.3 3 8 0" fill="none" stroke="#4fb3e8" stroke-width="2" stroke-linecap="round"/></svg>
+    <span class="tideRow" id="tide" title="NOAA tide predictions"></span>
+    <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.5 13a4.5 4.5 0 0 1 9 0z" fill="#ffd23f"/><path d="M1 15.5h16M9 3v2.500M2.8 6.3l1.7 1.700M15.2 6.3l-1.7 1.7" stroke="#ffd23f" stroke-width="1.7" stroke-linecap="round"/></svg>
+    <span id="sun" title="Times for Salisbury, on the lower middle of Delmarva"></span>
+  </div>
   <button id="musicBtn" aria-pressed="false" title="Background piano music" hidden>♪ Music off</button>
   <div id="mode"><i></i><span id="modeText">Connecting…</span></div>
   <div id="clock"></div>
@@ -260,6 +281,8 @@ html.fit169 #cam p{font-size:15px}
 .rw.focus{transform:translate(-50%,-50%) scale(1.5)}
 #map.z-far .rw.work:not(.focus),#map.z-low .rw.work:not(.focus){display:none}
 #map.z-far .rw.closure{width:14px;height:14px}
+.fogchip{position:absolute;transform:translate(-50%,-50%);white-space:nowrap;background:#c9d3dc;color:#07111d;border-radius:20px;padding:3px 9px;font:700 12px Inter,sans-serif;box-shadow:0 0 0 2px #0b1726}
+html.fit169 .fogchip{font-size:14px}
 .legend .rw{display:inline-flex;transform:none;width:12px;height:12px;margin:0 8px 0 3px;vertical-align:middle;font-size:0;box-shadow:none}
 .areaPop .rwtag{display:inline-block;padding:2px 9px;border-radius:4px;font-weight:700}
 #ctxMenu{display:none;position:fixed;z-index:3000;background:#0b1726;border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 6px 20px #0009}
@@ -614,16 +637,20 @@ const WX_COLORS = {
   'Tsunami Warning':'#fd6347', 'Tsunami Watch':'#ff00ff', 'Dust Storm Warning':'#ffe4c4',
   // advisories (drawn lighter: dotted outline, faint fill)
   'Small Craft Advisory':'#d8bfd8', 'Brisk Wind Advisory':'#d8bfd8', 'Wind Advisory':'#d2b48c', 'Lake Wind Advisory':'#d2b48c',
-  'Winter Weather Advisory':'#7b68ee', 'Dense Fog Advisory':'#708090', 'Dense Smoke Advisory':'#f0e68c',
+  'Winter Weather Advisory':'#7b68ee', 'Dense Fog Advisory':'#a9b8c6' /* the official slate gray is too dark here */, 'Dense Smoke Advisory':'#f0e68c',
   'Coastal Flood Advisory':'#7cfc00', 'Flood Advisory':'#00ff7f', 'Hydrologic Advisory':'#00ff7f', 'Frost Advisory':'#6495ed',
   'Freezing Fog Advisory':'#008080', 'Freezing Spray Advisory':'#00bfff', 'Heat Advisory':'#ff7f50',
   'Cold Weather Advisory':'#afeeee', 'Wind Chill Advisory':'#afeeee', 'High Surf Advisory':'#ba55d3',
   'Low Water Advisory':'#a52a2a', 'Air Stagnation Advisory':'#808080', 'Ashfall Advisory':'#696969',
+  'Air Quality Alert':'#ff9d3c',
 };
 // tropical, flood and blizzard watches, and winter weather advisories, are always drawn, listed and toured too
 const bigWatch = a => a.kind === 'watch' && /^(Hurricane|Tropical Storm|Storm Surge|Typhoon|Flood|Flash Flood|Coastal Flood|Blizzard) Watch$/.test(a.event || '');
 const shownAlways = a => a.kind === 'warning' || bigWatch(a) || a.event === 'Winter Weather Advisory';
-const wxColor = a => WX_COLORS[a.event] || (a.kind === 'warning' ? '#ff3b3b' : a.kind === 'watch' ? '#ffd23f' : '#9ad0ff');
+// heat, freeze and frost, fog, and air quality: always in the crawl, along with the temperatures
+const everyday = a => /\b(Heat|Freeze|Frost|Fog|Smoke|Air Quality|Air Stagnation)\b/.test(a.event || '');
+const AIR = [[/Code Maroon/, '#a0243c'], [/Code Purple/, '#a45cc0'], [/Code Red/, '#ff3b3b']];      // the air quality index's own colors
+const wxColor = a => (a.event === 'Air Quality Alert' && (AIR.find(x => x[0].test(a.note || '')) || [])[1]) || WX_COLORS[a.event] || (a.kind === 'warning' ? '#ff3b3b' : a.kind === 'watch' ? '#ffd23f' : '#9ad0ff');
 // dark text on light badges, white text on dark ones
 const inkOn = hex => { const n = parseInt(hex.slice(1), 16), r = n >> 16, g = n >> 8 & 255, b = n & 255;
   return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#07111d' : '#fff'; };
@@ -644,6 +671,16 @@ function drawAlertShapes(a, layer) {
     }
     for (const g of a.shapes || []) L.geoJSON(g, {style:() => style, interactive:false}).addTo(layer);
     for (const rings of a.rings || []) L.polygon(rings, {...style, interactive:false}).addTo(layer);
+}
+// visibility the way the weather service says it: 0.25 -> "1/4 mile"
+const fmtMi = mi => { const f = [[.0625, 'less than 1/8'], [.125, '1/8'], [.25, '1/4'], [.375, '3/8'], [.5, '1/2'], [.625, '5/8'], [.75, '3/4'], [1, '1']];
+  return (mi < .1 ? f[0] : f.reduce((b, x) => Math.abs(x[0] - mi) < Math.abs(b[0] - mi) ? x : b))[1] + ' mile'; };
+const fogLayer = L.layerGroup().addTo(map);
+function drawFog(list) {                               // measured at the airports' weather stations, a mile or less
+  fogLayer.clearLayers();
+  for (const f of list || []) if (f.lat != null)
+    L.marker([f.lat, f.lon], {pane:'labelPane', zIndexOffset:2000, interactive:false, keyboard:false, icon:L.divIcon({className:'', iconSize:[0, 0],
+      html:`<div class="fogchip">Fog: ${fmtMi(f.mi)}</div>`})}).addTo(fogLayer);
 }
 function drawAlerts(alerts) {
   alertLayer.clearLayers();
@@ -902,20 +939,21 @@ function drawCrawl(cond, sample) {
   const pub = cond.public_alerts || [];
   const shortWhere = w => { const parts = String(w || 'Bay waters').split(';').map(x => x.trim()).filter(Boolean);
     return parts[0] + (parts.length > 1 ? ` and ${parts.length - 1} more area${parts.length > 2 ? 's' : ''}` : ''); };
-  const CRAWL_SKIP = new Set(['Small Craft Advisory', 'Frost Advisory']);          // map only, never in the crawl
-  const wx = (cond.alerts || []).filter(a => !CRAWL_SKIP.has(a.event) && (shownAlways(a) || minorWindow())).sort((x, y) => ({warning:0, watch:1, advisory:2}[x.kind] - {warning:0, watch:1, advisory:2}[y.kind]));
+  const CRAWL_SKIP = new Set(['Small Craft Advisory']);          // map only, never in the crawl
+  const wx = (cond.alerts || []).filter(a => !CRAWL_SKIP.has(a.event) && (shownAlways(a) || everyday(a) || minorWindow())).sort((x, y) => ({warning:0, watch:1, advisory:2}[x.kind] - {warning:0, watch:1, advisory:2}[y.kind]));
   const wxItem = a => { const c = wxColor(a);
-    if (a.kind === 'advisory') return `<span><b class="w" style="background:transparent;color:${c};border:1.5px dotted ${c}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`;
-    return `<span><b class="w" style="background:${c};color:${inkOn(c)}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`; };
+    if (a.kind === 'advisory') return `<span><b class="w" style="background:transparent;color:${c};border:1.5px dotted ${c}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.note ? ' (' + esc(a.note) + ')' : ''}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`;
+    return `<span><b class="w" style="background:${c};color:${inkOn(c)}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.note ? ' (' + esc(a.note) + ')' : ''}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`; };
   const pubItem = a => `<span><b class="w pa ${esc(a.kind)}">${esc(a.title)}</b> ${esc(String(a.text || '').replace(new RegExp('^' + a.title + '[:\\s-]*', 'i'), ''))}</span>`;
+  const fogItem = f => `<span><b class="w" style="background:#c9d3dc;color:#07111d">Fog</b> ${esc(f.town)}: visibility ${fmtMi(f.mi)}</span>`;
   let items, label = 'Weather', mode = '';
   if (pub.length) {
     items = [...pub.map(pubItem), ...wx.filter(a => /^(Tornado|Hurricane|Extreme Wind) Warning$/.test(a.event)).map(wxItem)];
     label = 'Alert'; mode = 'pa';
   } else if (wx.some(shownAlways)) {
-    items = wx.map(wxItem);
+    items = [...wx.map(wxItem), ...(cond.fog || []).map(fogItem)];
   } else {
-    items = [...wx.map(wxItem), ...(cond.temps || []).map(t => `<span class="t">${esc(t.town)} <b>${esc(t.f)}°</b></span>`)];
+    items = [...wx.map(wxItem), ...(cond.fog || []).map(fogItem), ...(cond.temps || []).map(t => `<span class="t">${esc(t.town)} <b>${esc(t.f)}°</b></span>`)];
   }
   // Bay Bridge conditions (from the message signs at the bridge) lead the crawl while they last
   const bb = cond.baybridge || [];
@@ -976,6 +1014,79 @@ function drawAllRoadTraffic(on) {
   for (const [major, , pts] of ROADS)
     L.polyline(pts, {pane:'trafficPane', color:'#3ddc84', weight:major ? 5 : 3.5, opacity:.8, interactive:false}).addTo(trafficLayer);
 }
+// ---------- moon phase, tides, sunrise and sunset ----------
+const etTime = t => new Date(t).toLocaleTimeString('en-US', {timeZone:'America/New_York', hour:'numeric', minute:'2-digit'});
+// Where the moon is in its cycle, in degrees: 0 new, 90 first quarter, 180 full, 270 last quarter
+// (moon's longitude minus the sun's, Meeus' main terms: good to a few tenths of a degree)
+function moonAngle(ms) {
+  const T = (ms / 864e5 + 2440587.5 + 69 / 86400 - 2451545) / 36525, r = Math.PI / 180, s = x => Math.sin(x * r);
+  const D = 297.8501921 + 445267.1114034 * T, M = 357.5291092 + 35999.0502909 * T, m = 134.9633964 + 477198.8675055 * T, F = 93.272095 + 483202.0175233 * T;
+  const moon = 6.288774 * s(m) + 1.274027 * s(2 * D - m) + .658314 * s(2 * D) + .213618 * s(2 * m) - .185116 * s(M) - .114332 * s(2 * F)
+    + .058793 * s(2 * D - 2 * m) + .057066 * s(2 * D - M - m) + .053322 * s(2 * D + m) + .045758 * s(2 * D - M) - .040923 * s(M - m) - .03472 * s(D) - .030383 * s(M + m);
+  const sun = 1.914602 * s(M) + .019993 * s(2 * M);
+  return (((D + moon - sun) % 360) + 360) % 360;
+}
+function moonPhase(ms) {
+  const a = moonAngle(ms), lit = (1 - Math.cos(a * Math.PI / 180)) / 2;
+  // the four main phases are named on the day they happen (the moon moves about 12 degrees a day)
+  const main = [['New Moon', 0], ['First Quarter', 90], ['Full Moon', 180], ['Last Quarter', 270], ['New Moon', 360]].find(p => Math.abs(a - p[1]) <= 6.1);
+  return {a, lit, name: main ? main[0] : a < 90 ? 'Waxing Crescent' : a < 180 ? 'Waxing Gibbous' : a < 270 ? 'Waning Gibbous' : 'Waning Crescent'};
+}
+function moonSvg(p) {                                  // as seen from Delmarva: growing on the right, shrinking on the left
+  const R = 20, c = 24, waxing = p.a < 180, rx = (R * Math.abs(Math.cos(p.a * Math.PI / 180))).toFixed(2);
+  const outer = waxing ? 1 : 0, inner = (p.lit > .5) === waxing ? 1 : 0;
+  const lit = `M${c} ${c - R}A${R} ${R} 0 0 ${outer} ${c} ${c + R}A${rx} ${R} 0 0 ${inner} ${c} ${c - R}Z`;
+  return `<svg viewBox="0 0 48 48" role="img" aria-label="${p.name}"><defs><clipPath id="moonLit"><path d="${lit}"/></clipPath></defs>
+    <circle cx="24" cy="24" r="20" fill="#22354a" stroke="#4a6078" stroke-width="1"/>
+    <g clip-path="url(#moonLit)"><circle cx="24" cy="24" r="20" fill="#f3efdf"/>
+    <g fill="#cfc9b4"><circle cx="17" cy="17" r="4.5"/><circle cx="26" cy="14" r="3"/><circle cx="30" cy="22" r="3.8"/><circle cx="16" cy="28" r="3.2"/><circle cx="25" cy="33" r="2.4"/><circle cx="34" cy="30" r="2"/></g></g></svg>`;
+}
+const moonCtl = L.control({position:'topleft'});
+moonCtl.onAdd = () => { const d = L.DomUtil.create('div', 'moon'); d.id = 'moon'; return d; };
+moonCtl.addTo(map);
+function drawMoon() {
+  const p = moonPhase(Date.now()), pct = Math.round(p.lit * 100);
+  document.getElementById('moon').innerHTML = `${moonSvg(p)}<span>${p.name}<small>${pct}% lit</small></span>`;
+}
+// Sunrise or sunset (NOAA's solar equations) for the calendar day holding `ms`, at Salisbury
+const SUN_AT = [38.3607, -75.5994];
+function sunEvent(ms, rise) {
+  const r = Math.PI / 180, [lat, lon] = SUN_AT, day = Math.floor((ms + lon / 360 * 864e5) / 864e5) * 864e5 - lon / 360 * 864e5;   // local solar midnight
+  let t = day + (rise ? .25 : .75) * 864e5;
+  for (let k = 0; k < 4; k++) {
+    const T = (t / 864e5 + 2440587.5 - 2451545) / 36525, L0 = 280.46646 + 36000.76983 * T, M = 357.52911 + 35999.05029 * T, e = .016708634 - .000042037 * T;
+    const C = (1.914602 - .004817 * T) * Math.sin(M * r) + .019993 * Math.sin(2 * M * r) + .000289 * Math.sin(3 * M * r);
+    const om = 125.04 - 1934.136 * T, lam = L0 + C - .00569 - .00478 * Math.sin(om * r), eps = 23.439291 - .0130042 * T + .00256 * Math.cos(om * r);
+    const dec = Math.asin(Math.sin(eps * r) * Math.sin(lam * r)), y = Math.tan(eps * r / 2) ** 2;
+    const eot = 4 / r * (y * Math.sin(2 * L0 * r) - 2 * e * Math.sin(M * r) + 4 * e * y * Math.sin(M * r) * Math.cos(2 * L0 * r) - y * y / 2 * Math.sin(4 * L0 * r) - 1.25 * e * e * Math.sin(2 * M * r));
+    const H = Math.acos(Math.cos(90.833 * r) / (Math.cos(lat * r) * Math.cos(dec)) - Math.tan(lat * r) * Math.tan(dec)) / r;
+    t = day + (720 + (rise ? -4 : 4) * H - eot) * 6e4;
+  }
+  return t;
+}
+function nextSun(ms, rise) { for (let d = -1; d < 3; d++) { const t = sunEvent(ms + d * 864e5, rise); if (t > ms) return t; } }
+function drawSun() {
+  const now = Date.now(), ev = [['Sunrise', nextSun(now, true)], ['Sunset', nextSun(now, false)]].sort((a, b) => a[1] - b[1]);
+  document.getElementById('sun').innerHTML = ev.map(e => `Next ${e[0].toLowerCase()} <b>${etTime(e[1])}</b>`).join(' · ');
+}
+let tides = [], tideN = -1;
+function nextTides(row, ms) {                          // the next high and the next low, soonest first
+  const f = k => row.tides.find(x => x.k === k && x.t * 1000 > ms);
+  return [f('H'), f('L')].filter(Boolean).sort((a, b) => a.t - b.t);
+}
+function drawTide() {
+  const el = document.getElementById('tide'), now = Date.now(), rows = tides.filter(r => nextTides(r, now).length === 2);
+  document.querySelectorAll('#sky .tideRow').forEach(x => x.classList.toggle('off', !rows.length));
+  if (!rows.length) return;
+  const r = rows[tideN = (tideN + 1) % rows.length];
+  el.style.opacity = 0;
+  setTimeout(() => { el.style.opacity = 1;
+    el.innerHTML = `<b>${esc(r.river)}</b> at ${esc(r.place)}<span>` + nextTides(r, now).map(x => `${x.k === 'H' ? 'High' : 'Low'} tide <b>${etTime(x.t * 1000)}</b>`).join(' · ') + '</span>'; }, 350);
+}
+function skyTick() { drawMoon(); drawSun(); }
+skyTick(); document.getElementById('sky').hidden = false;
+drawTide(); setInterval(skyTick, 60e3); setInterval(drawTide, 8e3);
+
 function applyConditions(cond, sample) {
   // watches and advisories issued by county or zone: draw every county they name from our own outlines,
   // so a watch never shows only part of its area (some zone outlines don't load or belong to other states)
@@ -986,6 +1097,8 @@ function applyConditions(cond, sample) {
   }
   lastCond = cond;
   winds = cond.winds || [];
+  tides = cond.tides || [];
+  if (tideN < 0 && tides.length) drawTide();             // the first one right away
   if (cond.cameras && cond.cameras.length) cams = cond.cameras;
   const pv = cond.preview;                 // a wind show asked for by hand: run it next, once
   if (pv && pv.kind === 'wind' && pv.at !== applyConditions.pvAt) {
@@ -996,7 +1109,7 @@ function applyConditions(cond, sample) {
     }
   }
   drawTraffic(cond.speeds); if (cond.all_roads) { const keep = trafficLayer.getLayers(); trafficLayer.clearLayers(); drawAllRoadTraffic(true); keep.forEach(l => l.addTo(trafficLayer)); }
-  drawIce(cond.ice); drawAlerts(cond.alerts); drawCrawl(cond, sample);
+  drawIce(cond.ice); drawAlerts(cond.alerts); drawFog(cond.fog); drawCrawl(cond, sample);
   const bbs = cond.baybridge || [];      // Bay Bridge conditions join the road tour as one stop at the bridge
   drawRoadwork([...(cond.roadwork || []), ...(bbs.length ? [{id:'baybridge:' + bbs.map(x => x.text).join('|'), bb:true,
     kind: bbs.some(x => x.kind === 'closure') ? 'closure' : 'work', where:'Chesapeake Bay Bridge (US 50/301)',
@@ -1263,11 +1376,12 @@ function showArea(which) {
   if (ring) { map.removeLayer(ring); ring = null; }
   map.closePopup();
   map.flyToBounds(b, {duration:1.4, padding:[40, 40], paddingTopLeft:[40, 150], maxZoom:11});
-  const kind = {warning:'Warning', watch:'Watch', advisory:'Advisory'}[a.kind] || '';
+  const kind = {warning:'Warning', watch:'Watch', advisory:a.event === 'Air Quality Alert' ? 'Alert' : 'Advisory'}[a.kind] || '';
   areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:280, className:'areaPop'}).setLatLng(b.getCenter())
     .setContent(`<h3><span class="wxchip" style="background:${wxColor(a)};color:${inkOn(wxColor(a))}">${esc(a.event)}</span></h3>
       <div class="where">${esc(wxWhere(a))}</div>
       ${a.ends ? `<div class="meta">${kind} in effect until ${esc(fmtEnd(a.ends))}</div>` : ''}
+      ${a.note ? `<div class="det"><b>${esc(a.note[0].toUpperCase() + a.note.slice(1))}</b></div>` : ''}
       ${a.headline ? `<div class="det">${esc(a.headline)}</div>` : ''}`);
   setTimeout(() => showingArea && areaPopup.openOn(map), 900);
   render();

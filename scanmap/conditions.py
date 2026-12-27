@@ -53,6 +53,60 @@ CRAWL_TOWNS = {
 }
 
 
+_MILES = {"1/16": "1/16", "one sixteenth": "1/16", "one eighth": "1/8", "1/8": "1/8", "one quarter": "1/4", "a quarter": "1/4", "quarter": "1/4",
+          "1/4": "1/4", "one half": "1/2", "a half": "1/2", "half": "1/2", "1/2": "1/2", "three quarters": "3/4", "3/4": "3/4",
+          "one": "1", "two": "2", "three": "3"}
+
+
+def fog_note(text: str) -> str:
+    """'Visibility one-quarter mile or less in dense fog' -> 'visibility 1/4 mile or less' (from the alert's own words)."""
+    import re
+    t = re.sub(r"[\s-]+", " ", (text or "").lower())
+    m = re.search(r"visibilit(?:y|ies)\b[^.]{0,60}?\b(less than |below |under |near |as low as |at or below )?(?:to )?"
+                  r"(" + "|".join(sorted(map(re.escape, _MILES), key=len, reverse=True)) + r"|\d+(?:\.\d+)?)(?: of a)? "
+                  r"(nm|nautical miles?|statute miles?|miles?)\b( or less)?", t)
+    if not m:
+        return ""
+    n = _MILES.get(m.group(2), m.group(2))
+    unit = ("nautical mile" if m.group(3).startswith("n") else "mile") + ("" if "/" in n or n == "1" else "s")
+    before = (m.group(1) or "").strip()
+    return f"visibility {before + ' ' if before else ''}{n} {unit}{' or less' if m.group(4) else ''}"
+
+
+def air_note(text: str) -> str:
+    """'CODE ORANGE AIR QUALITY ALERT ...' -> 'Code Orange: unhealthy for sensitive groups'."""
+    import re
+    m = re.search(r"\bcode (orange|red|purple|maroon)\b", text or "", re.I)
+    level = {"orange": "unhealthy for sensitive groups", "red": "unhealthy for everyone", "purple": "very unhealthy",
+             "maroon": "hazardous"}
+    return f"Code {m.group(1).title()}: {level[m.group(1).lower()]}" if m else ""
+
+
+def fog_miles(p: dict):
+    """Measured visibility in miles at a weather station, when it's a mile or less because of fog; else None."""
+    v = (p.get("visibility") or {}).get("value")
+    if v is None:
+        return None
+    seen = " ".join([str(p.get("textDescription") or "")] +
+                    [f"{w.get('weather')} {w.get('rawString')}" for w in p.get("presentWeather") or [] if isinstance(w, dict)])
+    mi = float(v) / 1609.344
+    return round(mi, 2) if mi <= 1.01 and ("fog" in seen.lower() or " FG" in seen or " BR" in seen) else None
+
+
+# NOAA tide-prediction stations on Delmarva's rivers: station, river, place (top of the page, in rotation)
+TIDE_STATIONS = [
+    ("8571892", "Choptank River", "Cambridge"), ("8571773", "Nanticoke River", "Vienna"),
+    ("8571616", "Wicomico River", "Salisbury"), ("8573343", "Chester River", "Chestertown"),
+    ("8571359", "Pocomoke River", "Snow Hill"), ("8572342", "Miles River", "St. Michaels"),
+    ("8572296", "Tred Avon River", "Easton Point"), ("8558814", "Indian River", "Rosedale Beach"),
+    ("8573006", "Corsica River", "Centreville"), ("8573704", "Sassafras River", "Betterton"),
+    ("8571858", "Nanticoke River", "Sharptown"), ("8572669", "Tuckahoe Creek", "Hillsboro"),
+    ("8571091", "Little Annemessex River", "Crisfield"), ("8571269", "Manokin River", "Teague Creek"),
+    ("8556198", "Mispillion River", "its mouth"), ("8555388", "Murderkill River", "its mouth"),
+    ("8554038", "Leipsic River", "Leipsic"), ("8573968", "North East River", "Charlestown"),
+]
+
+
 def crawl_points() -> list[tuple]:
     """(county, town, lat, lon) of each crawl town. A town missing from its county's list is skipped with a
     warning: one wrong entry must not stop the ice check or the temperatures."""
@@ -210,7 +264,8 @@ class Conditions:
         self.cfg = cfg or {}
         self.publish = publish          # async callback(dict)
         self.state = {"speeds": [], "temps": [], "alerts": [], "public_alerts": [],
-                      "ice": {"spots": [], "counties": []}, "roadwork": [], "updated": None}
+                      "ice": {"spots": [], "counties": []}, "roadwork": [], "tides": [], "fog": [], "updated": None}
+        self._tides_at: dict[str, float] = {}        # station -> when its predictions were last read
         self._nws_public: list[dict] = []
         self._sign_public: list[dict] = []
         self.on_slowdown = None          # async callback(event: dict, cleared: bool)
@@ -223,7 +278,38 @@ class Conditions:
                              self._loop(self.alerts, 60), self._loop(self.signs, 60),
                              self._loop(self.ice, 600), self._loop(self.news_alerts, 300),
                              self._loop(self.roadwork, 300), self._loop(self.winds, 600),
-                             self._loop(self.cameras, 3600))
+                             self._loop(self.cameras, 3600), self._loop(self.tides, 900))
+
+    async def tides(self) -> bool:
+        """High and low tide predictions for the rivers, from NOAA (free, official). Four days are read at a
+        time and refreshed twice a day, so an outage at NOAA doesn't empty the display."""
+        now, got = time.time(), {t["id"]: t for t in self.state.get("tides") or []}
+        due = [s for s in TIDE_STATIONS if now - self._tides_at.get(s[0], 0) > 12 * 3600]
+        if not due:
+            return False
+        from datetime import datetime, timedelta, timezone
+        begin = (datetime.now(timezone.utc) - timedelta(hours=12)).strftime("%Y%m%d %H:%M")
+        failed = []
+        async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "DelmarvaIncidentsNow/1.0"}) as c:
+            for sid, river, place in due:
+                try:
+                    r = await c.get("https://api.tidesandcurrents.noaa.gov/api/prod/datagetter", params={
+                        "product": "predictions", "application": "DelmarvaIncidentsNow", "datum": "MLLW", "station": sid,
+                        "time_zone": "gmt", "units": "english", "interval": "hilo", "format": "json",
+                        "begin_date": begin, "range": 96})
+                    ev = [{"t": int(datetime.strptime(p["t"], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc).timestamp()),
+                           "k": p["type"][0]} for p in r.json()["predictions"]]
+                    if ev:
+                        got[sid] = {"id": sid, "river": river, "place": place, "tides": ev}
+                        self._tides_at[sid] = now
+                except Exception as e:
+                    failed.append(f"{place}: {type(e).__name__}")
+                await asyncio.sleep(0.3)
+        if failed:                                       # those are tried again in 15 minutes
+            log.warning("tides: %d of %d stations failed (%s)", len(failed), len(due), "; ".join(failed)[:160])
+        self.state["tides"] = [got[s[0]] for s in TIDE_STATIONS if s[0] in got]
+        log.info("tides: %d rivers", len(self.state["tides"]))
+        return len(failed) < len(due)
 
     async def news_alerts(self) -> bool:
         return self.refresh_alerts()        # drops alerts that have gone 72 hours without a new report
@@ -362,7 +448,7 @@ class Conditions:
         """Current temperatures for the crawl, from the National Weather Service's airport weather
         stations around the peninsula (official readings, no daily limit). Open-Meteo is only the
         backup, because its free daily allowance is shared with the ice check."""
-        out, winds = [], []
+        out, winds, fog = [], [], []
         kmh = lambda q: round(q["value"] * 0.621371) if isinstance(q, dict) and q.get("value") is not None else None
         async with httpx.AsyncClient(timeout=15, headers=NWS_HEADERS) as c:
             for town, county, st in CRAWL_STATIONS:
@@ -373,10 +459,15 @@ class Conditions:
                     ts = p.get("timestamp") or ""
                     from datetime import datetime, timezone
                     fresh = ts and (datetime.now(timezone.utc) - datetime.fromisoformat(ts.replace("Z", "+00:00"))).total_seconds() < 3 * 3600
+                    mi = fog_miles(p) if fresh else None
+                    if mi is not None:
+                        ll = STATION_LL.get(st) or (None, None)
+                        fog.append({"town": town, "county": county, "mi": mi, "lat": ll[0], "lon": ll[1], "at": ts})
                     if v is not None and fresh:
                         out.append({"town": town, "county": county, "f": round(v * 9 / 5 + 32)})
                 except Exception as e:
                     log.debug("station %s: %s", st, e)
+        self.state["fog"] = fog
         if len(out) < 4:                                   # most stations quiet: try Open-Meteo
             try:
                 pts = crawl_points()
@@ -511,7 +602,7 @@ class Conditions:
                     continue
                 # every weather warning, watch and advisory (statements are left out)
                 kind = ("warning" if ("Warning" in event or "Emergency" in event) else "watch" if "Watch" in event
-                        else "advisory" if "Advisory" in event else None)
+                        else "advisory" if "Advisory" in event or event == "Air Quality Alert" else None)
                 if not kind or p.get("id") in seen or p.get("status", "Actual") != "Actual":
                     continue
                 if is_marine:
@@ -553,7 +644,10 @@ class Conditions:
                                 if g and _center_on_delmarva(g):
                                     shapes.append(g)
                 seen.add(p.get("id"))
-                out.append({"id": p.get("id"), "event": event, "kind": kind, "counties": counties,
+                words = " ".join(str(p.get(k) or "") for k in ("headline", "description", "instruction"))
+                note = air_note(words) if event == "Air Quality Alert" else \
+                    fog_note(p.get("description") or "") if "Fog" in event else ""
+                out.append({"id": p.get("id"), "note": note, "event": event, "kind": kind, "counties": counties,
                             "marine": is_marine, "where": where, "zones": (not is_marine) and zone_based,
                             "headline": p.get("headline", ""), "ends": p.get("ends") or p.get("expires"),
                             "shapes": shapes})
