@@ -19,3 +19,19 @@ def test_saved_calls(tmp_path, monkeypatch):
     i.update(nature=J, label=J, details=J, last_heard=time.time(), cleared_at=time.time(), reports=[{"text": "Reopened: " + J, "time": "11:07 PM"}]); f.write_text(json.dumps({"m": i}))
     async def cb(*a, **k): pass
     d = I.IncidentBoard({}, cb).last_24h()[0]; assert d["nature"] == d["label"] == d["details"] == "Medical Emergency" and d["reports"][0]["text"] == "Reopened: Medical Emergency"
+
+def mk(ts, key, **k):
+    d = I.Incident(county="Kent (DE)", town="Magnolia", nature="Medical Emergency", category="medical", details="Medical Emergency, Magnolia", street=k.pop("street", ""), lat=39.073, lon=-75.477, precision="town", first_called=ts, id=k.pop("id"), source="Calls", chart_key=key)
+    r = d.public(); r.update(street=d.street, chart_key=key, last_heard=ts, cleared_at=time.time() - 60, extra_keys=[], **k); return r
+async def cb(*a, **k): pass
+def test_twins_removed(tmp_path, monkeypatch):
+    f = tmp_path / "h.json"; monkeypatch.setenv("HISTORY_FILE", str(f)); t = time.time() - 7200
+    h = {"a": mk(t, f"runlog:Magnolia Fire Company:{int(t)}:{J}:", id="a"), "b": mk(t, f"runlog:Magnolia Fire Company:{int(t)}:Medical Emergency:", id="b"),
+         "c": mk(t + 3600, f"runlog:Magnolia Fire Company:{int(t)+3600}:Medical Emergency:", id="c"), "d": mk(t, f"runlog:X:{int(t)}:Medical Emergency:1 A St", id="d", street="1 A St"), "e": mk(t, f"runlog:X:{int(t)}:Medical Emergency:9 B St", id="e", street="9 B St")}
+    f.write_text(json.dumps(h)); assert set(I.IncidentBoard({}, cb).history) == {"b", "c", "d", "e"}
+def test_later_emergency_is_its_own_call(tmp_path, monkeypatch):
+    import asyncio
+    f = tmp_path / "h.json"; monkeypatch.setenv("HISTORY_FILE", str(f)); t = time.time() - 9000; f.write_text(json.dumps({"a": {**mk(t, "runlog:M:1:Medical Emergency:", id="a"), "cleared_at": t + 2700}}))
+    b = I.IncidentBoard({}, cb)
+    asyncio.run(b.add(I.Incident(county="Kent (DE)", town="Magnolia", nature="Medical Emergency", category="medical", details="Medical Emergency, Magnolia", street="", lat=39.073, lon=-75.477, precision="town", first_called=time.time() - 60, source="Calls", chart_key="runlog:M:2:Medical Emergency:"), ""))
+    assert len(b.history) == 2 and not b.history["a"]["reports"]

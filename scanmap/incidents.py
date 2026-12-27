@@ -312,6 +312,20 @@ class IncidentBoard:
                 if is_vague(rec.get("nature", "")) and any(str(e.get("text", "")).startswith("Crash (traffic report)")
                                                            for e in rec.get("reports") or []):
                     rec.update(nature="Crash (traffic report)", label="Crash (traffic report)", category="crash")
+            # the same run-log entry saved twice, once with the website's footer in its key: keep the fuller one
+            logged: dict[str, str] = {}
+            for k, rec in list(self.history.items()):
+                key = str(rec.get("chart_key") or "")
+                if not key.startswith("runlog:"):
+                    continue
+                entry = trim_site(":".join(key.split(":")[:4]))
+                old = logged.get(entry)
+                if old is None or (rec.get("street") or "") != (self.history[old].get("street") or ""):
+                    logged[entry] = k
+                    continue
+                drop = old if trim_site(self.history[old]["chart_key"]) != self.history[old]["chart_key"].rstrip(":") else k
+                logged[entry] = k if drop == old else old
+                del self.history[drop]
             # calls still open when the bot last stopped go back on the board as they were, and carry on
             # (updated by new reports, cleared by their feed or when they go stale, as usual)
             for rec in self.history.values():
@@ -602,6 +616,10 @@ class IncidentBoard:
             if not closed or now_ts - closed > 3 * 3600:
                 continue
             if not same_event(dict(r, first_called=inc.first_called), inc):
+                continue
+            # medical calls with no address all share the town's pin: hours apart, they are different emergencies
+            if inc.category == "medical" and not (inc.street and r.get("street")) and \
+                    abs((r.get("first_called") or 0) - inc.first_called) > 20 * 60:
                 continue
             relisted = (inc.chart_key and inc.chart_key in ([r.get("chart_key")] + list(r.get("extra_keys") or [])))
             if relisted or inc.first_called <= closed:
