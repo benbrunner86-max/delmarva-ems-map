@@ -254,6 +254,15 @@ html.fit169 #cam p{font-size:15px}
 #crawl .w.pa.police,#crawl .w.pa.civil{background:#ff3b3b;color:#fff}
 #crawl.pa{background:#2a0d0d}
 #crawl.pa .lab{background:#ff3b3b;color:#fff}
+/* current temperatures: a fixed box at the right end, one town at a time */
+#temps{flex:none;width:196px;height:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 14px;background:#10273d;border-left:1px solid var(--line);font-size:14px;white-space:nowrap;color:var(--ink)}
+#temps[hidden]{display:none}
+#temps span{transition:opacity .3s}
+#temps b{font:700 19px Outfit,sans-serif;transition:opacity .3s}
+#temps.cold b{color:#7cc7ff}
+#temps.hot b{color:#ff9d3c}
+html.fit169 #temps{font-size:17px;width:214px}
+html.fit169 #temps b{font-size:23px}
 @keyframes crawl{from{transform:translateX(0)}to{transform:translateX(-50%)}}
 @media (prefers-reduced-motion:reduce){#crawl .win{overflow-x:auto}}
 .leaflet-bottom.leaflet-left .legend{margin-bottom:22px}
@@ -302,6 +311,7 @@ html.fit169 .fogchip{font-size:14px}
 <div id="crawl" aria-label="Temperatures and weather alerts">
   <div class="lab">Weather</div>
   <div class="win"><div class="track" id="track"><span class="copy"><span>Loading conditions…</span></span></div></div>
+  <div id="temps" title="Current temperatures from National Weather Service stations" hidden><span></span><b></b></div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -934,6 +944,23 @@ function windShow() {
 function windClear() { windLayer.clearLayers(); document.getElementById('windBox')?.classList.remove('show'); map.getPane('shieldPane').style.display = ''; mapEl.classList.remove('wind-show'); }
 setInterval(() => { if (!radarMode && winds.length > 0 && Date.now() - windLast >= WIND_EVERY && Date.now() - radarLast > 20e3) windShow(); }, 5000);
 
+// ---------- current temperatures, at the right end of the crawl ----------
+let temps = [], tempN = -1;
+// blue when it's freezing or a cold alert covers the town's county, orange at 90 and up or in a heat alert
+const tempTone = (t, alerts) => {
+  const here = re => (alerts || []).some(a => re.test(a.event || '') && (a.counties || []).includes(t.county));
+  return t.f >= 90 || (t.f > 60 && here(/\bHeat\b/)) ? 'hot' : t.f <= 32 || (t.f < 60 && here(/\b(Freeze|Frost|Extreme Cold|Cold Weather|Wind Chill)\b/)) ? 'cold' : '';
+};
+function drawTemp() {
+  const box = document.getElementById('temps');
+  box.hidden = !temps.length;
+  if (!temps.length) return;
+  const t = temps[tempN = (tempN + 1) % temps.length], [name, deg] = box.children;
+  name.style.opacity = deg.style.opacity = 0;
+  setTimeout(() => { name.textContent = t.town; deg.textContent = `${t.f}°`; box.className = tempTone(t, lastCond?.alerts);
+    name.style.opacity = deg.style.opacity = 1; }, 300);
+}
+setInterval(drawTemp, 5000);
 // ---------- bottom crawl ----------
 const fmtEnd = t => t ? new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York', weekday:'short'}) : '';
 // Crawl priority:
@@ -958,7 +985,7 @@ function drawCrawl(cond, sample) {
   } else if (wx.some(shownAlways)) {
     items = [...wx.map(wxItem), ...(cond.fog || []).map(fogItem)];
   } else {
-    items = [...wx.map(wxItem), ...(cond.fog || []).map(fogItem), ...(cond.temps || []).map(t => `<span class="t">${esc(t.town)} <b>${esc(t.f)}°</b></span>`)];
+    items = [...wx.map(wxItem), ...(cond.fog || []).map(fogItem)];      // temperatures have their own box
   }
   // Bay Bridge conditions (from the message signs at the bridge) lead the crawl while they last
   const bb = cond.baybridge || [];
@@ -1104,6 +1131,8 @@ function applyConditions(cond, sample) {
   winds = cond.winds || [];
   tides = cond.tides || [];
   if (tideN < 0 && tides.length) drawTide();             // the first one right away
+  temps = cond.temps || [];
+  if (tempN < 0 && temps.length) drawTemp();
   if (cond.cameras && cond.cameras.length) cams = cond.cameras;
   const pv = cond.preview;                 // a wind show asked for by hand: run it next, once
   if (pv && pv.kind === 'wind' && pv.at !== applyConditions.pvAt) {
