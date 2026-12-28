@@ -350,6 +350,14 @@ class TomTomCrashFeed(_Poller):
         return out
 
 
+def here_shape(res: dict) -> list[list[float]]:
+    """The stretch of road a HERE incident covers, thinned to at most 40 points."""
+    pts = [[round(float(p["lat"]), 5), round(float(p["lng"]), 5)]
+           for ln in (((res.get("location") or {}).get("shape") or {}).get("links") or []) for p in ln.get("points") or []]
+    step = max(1, -(-len(pts) // 39))
+    return pts[::step] + ([pts[-1]] if pts and (len(pts) - 1) % step else [])
+
+
 class HereCrashFeed(_Poller):
     """Accidents from HERE's Traffic API (v7 incidents). HERE's free Limited plan allows 1,000 requests a
     day. The eight boxes every 20 minutes is 576 a day, and a hard daily cap (DAILY_CAP, kept in a file so
@@ -366,6 +374,8 @@ class HereCrashFeed(_Poller):
              "-76.05,37.60,-75.60,38.15",      # Somerset, Accomack west
              "-75.65,37.60,-75.20,38.15",      # lower Worcester, Accomack east
              "-76.05,37.05,-75.40,37.65"]      # Northampton
+    jams: list = []                       # congestion it reports: [[[lat, lon], ...], ...], and when it was read
+    jams_at: float = 0.0
     DAILY_CAP = 800                       # well under the free plan's 1,000 a day
 
     def __init__(self, key: str, every_minutes: int = 10, daily_cap: int = DAILY_CAP):
@@ -402,7 +412,7 @@ class HereCrashFeed(_Poller):
                 u["noted"] = True
                 self._save(u)
             return []
-        now_open, out = {}, []
+        now_open, out, jams = {}, [], {}
         async with httpx.AsyncClient(timeout=20) as c:
             for box in self.BOXES:
                 u["used"] += 1                     # counted before sending, so a failed request still counts
@@ -419,7 +429,10 @@ class HereCrashFeed(_Poller):
                     continue
                 for res in r.json().get("results") or []:
                     d = res.get("incidentDetails") or {}
-                    if str(d.get("type", "")).lower() != "accident":
+                    kind = str(d.get("type", "")).lower()
+                    if kind == "congestion":             # no pin and no call: the stretch is just colored red
+                        jams[d.get("id")] = here_shape(res)
+                    if kind != "accident":
                         continue
                     loc = res.get("location") or {}
                     links = (loc.get("shape") or {}).get("links") or []
@@ -440,6 +453,7 @@ class HereCrashFeed(_Poller):
                                                          "length": 0, "desc": desc[:140]})
                     if key not in self.open:
                         out.append(rep)
+        HereCrashFeed.jams, HereCrashFeed.jams_at = [j for j in jams.values() if len(j) > 1], time.time()
         for key, rep in self.open.items():
             if key not in now_open:
                 rep.closed = True

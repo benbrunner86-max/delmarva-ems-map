@@ -13,10 +13,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import re
 import time
 from datetime import datetime
+from pathlib import Path
 
 import httpx
 
@@ -324,6 +327,19 @@ def speed_level(mph) -> str:
     return "red" if mph < 30 else "yellow" if mph < 50 else "green"
 
 
+# What's normal at a Maryland speed sensor is learned from its own readings: one every 10 minutes, the last two days.
+# Slower than that is a slowdown (red under 75% of normal, yellow under 87%). Until a sensor has six hours of readings
+# (after which "normal" is the speed it beats 30% of the time) the plain speed cutoffs above are used.
+NORMAL_EVERY, NORMAL_KEEP, NORMAL_MIN = 600, 288, 36
+
+
+def level_for(mph: float, past: list) -> str:
+    if len(past) < NORMAL_MIN:
+        return speed_level(mph)
+    normal = sorted(past)[int(len(past) * .7)]
+    return "red" if mph < normal * .75 else "yellow" if mph < normal * .87 else "green"
+
+
 class Conditions:
     def __init__(self, cfg: dict, publish, extractor=None):
         from .statealerts import StateAlerts
@@ -339,6 +355,12 @@ class Conditions:
         self.on_slowdown = None          # async callback(event: dict, cleared: bool)
         self._speed_hist: dict[str, list[float]] = {}
         self._slow: dict[str, dict] = {}
+        self.normal_file = Path(os.environ.get("SPEED_NORMAL_FILE", "/var/lib/delmarva/speed_normal.json"))
+        self._normal_at = 0.0
+        try:
+            self._normal: dict[str, list] = json.loads(self.normal_file.read_text())
+        except Exception:
+            self._normal = {}
         self.zone_cache: dict[str, dict] = {}
 
     async def run(self):
@@ -409,6 +431,7 @@ class Conditions:
             rows = data.get("data") or []
         b = (37.85, 39.85, -76.5, -75.0)
         out = []
+        learn = time.time() - self._normal_at >= NORMAL_EVERY - 5
         for row in rows or []:
             a = row.get("attributes", row)
             g = row.get("geometry") or {}
@@ -428,9 +451,21 @@ class Conditions:
             if not speeds:
                 continue
             mph = min(speeds)                          # worst direction decides the color
+            past = self._normal.setdefault(f"{float(lat):.4f},{float(lon):.4f}", [])
+            if learn:
+                past.append(round(mph))
+                del past[:-NORMAL_KEEP]
             out.append({"lat": float(lat), "lon": float(lon), "mph": round(mph),
-                        "level": speed_level(mph), "desc": str(low.get("description") or low.get("name") or "")})
+                        "level": level_for(mph, past), "desc": str(low.get("description") or low.get("name") or "")})
         self.state["speeds"] = out
+        if learn and out:
+            self._normal_at = time.time()
+            try:
+                self.normal_file.write_text(json.dumps(self._normal))
+            except OSError as e:
+                log.warning("normal speeds not saved: %s", e)
+        from .feeds import HereCrashFeed                  # congestion HERE reports, good until its next two checks
+        self.state["jams"] = HereCrashFeed.jams if time.time() - HereCrashFeed.jams_at < 2700 else []
         await self._check_slowdowns(out)
         return True
 
