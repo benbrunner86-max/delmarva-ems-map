@@ -13,11 +13,12 @@ echo "  4) Anthropic key             (console.anthropic.com)"
 echo "  5) Audio source              (demo / none / openmhz / broadcastify / trunk_recorder)"
 echo "  6) X (Twitter) Bearer Token (console.x.com)"
 echo "  7) HERE traffic key          (platform.here.com -> Access manager -> API key)"
+echo "  8) Buffer key                (publish.buffer.com -> Settings -> API; posts to X)"
 read -r -p "Number: " n
 case "$n" in
   1) NAME=CARTO_API_KEY ;; 2) NAME=GROQ_API_KEY ;; 3) NAME=TOMTOM_API_KEY ;; 4) NAME=ANTHROPIC_API_KEY ;;
-  5) NAME=SOURCE ;; 6) NAME=X_BEARER_TOKEN ;; 7) NAME=HERE_API_KEY ;;
-  *) echo "Pick 1-7."; exit 1 ;;
+  5) NAME=SOURCE ;; 6) NAME=X_BEARER_TOKEN ;; 7) NAME=HERE_API_KEY ;; 8) NAME=BUFFER_API_KEY ;;
+  *) echo "Pick 1-8."; exit 1 ;;
 esac
 if [[ $NAME == SOURCE ]]; then
   read -r -p "Source (demo / none / openmhz / broadcastify / trunk_recorder): " VAL

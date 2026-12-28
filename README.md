@@ -109,6 +109,8 @@ for Somerset.
   new warnings break in right away. A tornado warning holds the screen until it ends or is cancelled.
   It moves between the whole warned area and street level (radar and street names) along the storm's estimated path;
   add `#tornado-test` to the map's address to see a made-up one on your own screen.
+- **Posts to X** (`xpost/`): new fires, crashes, rescues and public safety notices, weather alerts, road work on weekdays and
+  the daily Short, with hashtags, through Buffer. Medical calls are never posted; no house numbers or names. See `xpost/xpost.sh`.
 - **Forecast radar:** after every radar loop, the next 24 hours of radar expected by the
   NWS HRRR computer model (Iowa Environmental Mesonet, free, no key), one picture an hour at twice the
   speed of the radar loop. Skipped when no rain or snow is expected. A new call or warning ends it early.
