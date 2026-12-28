@@ -96,10 +96,57 @@ _DATES = {d.lower(): d for d in ("Mon Tue Wed Thu Fri Sat Sun Jan Feb Mar Apr Ju
                                  "Thursday Friday Saturday Sunday January February April June July August September October November December").split()}
 
 
+def no_house_number(text: str) -> str:
+    """Road advisories sometimes place things by a house number, which the map never shows:
+    'FLOODING ON CHESTNUT ST NEAR 36 CHESTNUT ST' -> 'FLOODING ON CHESTNUT ST', 'TREE AT 681 DELANEY RD' -> 'TREE ON DELANEY RD'."""
+    def fix(m):
+        street = " ".join(m.group(2).split())
+        return "" if street.lower() in text[:m.start()].lower() else f" on {street}" if text != text.upper() else f" ON {street}"
+    return re.sub(r"\s+(?:near|at|in front of)\s+(\d{1,5})\s+((?:[A-Za-z][\w.'-]*\s+){1,4}?(?:st|street|rd|road|ave|avenue|dr|drive|ln|lane|ct|court|blvd|hwy|highway|pike|way|cir|circle|pl|place|ter|trl|trail)\b\.?)",
+                  fix, text, flags=re.I)
+
+
+def weather_road(code: str, text: str, impact: str) -> tuple[str, str, str] | None:
+    """(kind, where, detail) for a DelDOT weather advisory that closes or floods a road; None for the rest (lower speed limits)."""
+    if code != "W":
+        return None
+    text = no_house_number(" ".join(str(text or "").split()))
+    up = text.upper()
+    flood = bool(re.search(r"\bFLOOD|HIGH WATER|WATER (ON|OVER) (THE )?ROAD", up))
+    closed = bool(re.search(r"\bCLOSED\b", up)) and not re.search(r"\bLANES?\b[^:]*\bCLOSED", up)
+    if not (flood or closed):
+        return None
+    where, _, rest = text.partition(":")
+    where = re.sub(r"^\s*(ROADWAY )?FLOODING (ON|AT|ALONG|NEAR)\s+", "", where, flags=re.I).strip()
+    note = "" if re.search(r"FLOOD", where, re.I) or not flood else "FLOODING ON THE ROAD. "
+    if rest.strip() and not re.fullmatch(r"\s*(ROADWAY )?FLOODING( ON (THE )?ROAD(WAY)?)?\.?\s*", rest, re.I):
+        note = rest.strip().rstrip(".") + ". "
+    return ("closure" if closed else "flood", road_words(where), road_words(note + str(impact or ""), sentence=True))
+
+
+def snow_emergency(rows: list, names: dict) -> dict | None:
+    """Maryland's snow emergency plans (declared by the State Police, listed by MDOT SHA) as one alert for all the covered
+    counties that have one. Adding or lifting a county makes it a new alert, so it comes up on screen again."""
+    on = sorted({names[n] for r in rows or [] if (r.get("timeLifted") or -1) <= 0
+                 for n in [re.sub(r"\s+county$", "", str(r.get("name") or "").strip().lower())] if n in names})
+    return on and {"id": "snow-emergency:" + ",".join(on), "event": "Snow Emergency", "kind": "warning", "counties": on,
+                   "marine": False, "where": "", "zones": True, "note": "", "ends": None, "shapes": [],
+                   "headline": "No parking on snow emergency routes. Snow tires, all-weather tires or chains required."} or None
+
+
+def md_weather_road(x: dict) -> dict:
+    """A Maryland 'Weather Service Event' as a road condition."""
+    where = re.sub(r"^\s*Weather Service Event\s*@\s*", "", x["text"])
+    where = no_house_number(" ".join(re.sub(r"\s*\((MM [^)]*|[NSEW]B)\)", "", where).split()))
+    flood = re.search(r"FLOOD|HIGH WATER|WATER (ON|OVER)", where, re.I)
+    return {"id": f"mdwx:{x['id']}", "kind": "flood" if flood else "weather", "where": road_words(where),
+            "detail": "Weather is affecting this road. Use caution.", "county": x["county"], "lat": x["lat"], "lon": x["lon"]}
+
+
 def road_words(text: str, sentence: bool = False) -> str:
     """'DE-9 (TAYLORS BRIDGE RD) IS CLOSED FOR ROAD WORK' -> 'DE-9 (Taylors Bridge Rd) is closed for road work'
     for a place line; sentence=True leaves only the first word, route names, days and months with a capital."""
-    plain = {"closed", "road work", "roadwork", "lane", "lanes", "construction"}
+    plain = {"closed", "flooding", "flooded", "road work", "roadwork", "lane", "lanes", "construction"}
     out, start = [], True
     words = re.split(r"(\s+)", str(text or "").strip())
     for k, w in enumerate(words):
@@ -340,6 +387,10 @@ def level_for(mph: float, past: list) -> str:
     return "red" if mph < normal * .75 else "yellow" if mph < normal * .87 else "green"
 
 
+MD_COUNTIES = {n.lower(): n for n in ("Cecil", "Kent", "Queen Anne's", "Talbot", "Caroline", "Dorchester", "Wicomico",
+                                      "Somerset", "Worcester")}
+
+
 class Conditions:
     def __init__(self, cfg: dict, publish, extractor=None):
         from .statealerts import StateAlerts
@@ -357,6 +408,7 @@ class Conditions:
         self._slow: dict[str, dict] = {}
         self.normal_file = Path(os.environ.get("SPEED_NORMAL_FILE", "/var/lib/delmarva/speed_normal.json"))
         self._normal_at = 0.0
+        self._snow: dict | None = None
         try:
             self._normal: dict[str, list] = json.loads(self.normal_file.read_text())
         except Exception:
@@ -464,7 +516,9 @@ class Conditions:
                 self.normal_file.write_text(json.dumps(self._normal))
             except OSError as e:
                 log.warning("normal speeds not saved: %s", e)
-        from .feeds import HereCrashFeed                  # congestion HERE reports, good until its next two checks
+        from .feeds import ChartFeed, HereCrashFeed
+        self.state["backups"] = ChartFeed.backups         # backups Maryland's highway operators report
+        # congestion HERE reports, good until its next two checks
         self.state["jams"] = HereCrashFeed.jams if time.time() - HereCrashFeed.jams_at < 2700 else []
         await self._check_slowdowns(out)
         return True
@@ -633,6 +687,12 @@ class Conditions:
                     if w.get("lat") is None or not text:
                         continue
                     up = text.upper()
+                    wx = weather_road(code, text, a.get("impact"))
+                    if wx:
+                        out.append({"id": f"de:{a.get('id')}", "kind": wx[0], "where": wx[1], "detail": wx[2],
+                                    "county": cmap.get(((w.get("county") or {}).get("code") or ""), ""),
+                                    "lat": float(w["lat"]), "lon": float(w["lon"])})
+                        continue
                     if code == "RC" or (code == "ST" and "CLOSED" in up):
                         kind = "closure"
                     elif code == "C":
@@ -646,9 +706,11 @@ class Conditions:
                                 "lat": float(w["lat"]), "lon": float(w["lon"])})
             except Exception as e:
                 log.warning("DelDOT advisories failed: %s", e)
-        out.sort(key=lambda x: (x["kind"] != "closure", x["county"], x["where"]))
+        from .feeds import ChartFeed
+        out += [md_weather_road(x) for x in ChartFeed.weather]
+        out.sort(key=lambda x: ({"closure": 0, "flood": 1, "weather": 2}.get(x["kind"], 3), x["county"], x["where"]))
         self.state["roadwork"] = out
-        log.info("roadwork: %d closures, %d work zones", sum(r["kind"] == "closure" for r in out), sum(r["kind"] == "work" for r in out))
+        log.info("roadwork: %d closures, %d flooded, %d work zones", *(sum(r["kind"] == k for r in out) for k in ("closure", "flood", "work")))
         return True
 
     # -------------------------------------------------------------- alerts
@@ -757,6 +819,13 @@ class Conditions:
                             "shapes": shapes})
                 if event == "Tornado Warning":
                     out[-1]["track"] = storm_track(p.get("parameters") or {})
+            try:
+                rows = (await c.get("https://chartexp1.sha.maryland.gov/CHARTExportClientService/getSEPMapDataJSON.do")).json()
+                self._snow = snow_emergency(rows.get("data") if isinstance(rows, dict) else rows, MD_COUNTIES)
+            except Exception as e:                       # keep the last one through an outage
+                log.warning("snow emergency plans failed: %s", e)
+            if self._snow:
+                out.append(self._snow)
         # advisories first, then watches, then warnings, so the most serious draw on top
         out.sort(key=lambda a: ({"advisory": 0, "watch": 1, "warning": 2}[a["kind"]], a["event"]))
         self.state["alerts"] = out

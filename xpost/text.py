@@ -154,6 +154,10 @@ def roads_post(rows: list[dict], hello: str) -> str | None:
         w = re.sub(r"\s+(due to|for) road work.*$", "", w).rstrip(".")
         if r.get("kind") == "closure" and "closed" not in w.lower():
             w += " closed"
+        if r.get("kind") == "flood" and "flood" not in w.lower():
+            w += ": flooding"
+        if r.get("kind") == "weather":
+            w += ": weather hazard"
         lines.append(f"• {w} ({r.get('county', '').replace(' (DE)', '')} Co., {state(r.get('county', ''))})")
     sts = list(dict.fromkeys(NAMES[state(r["county"])] for r in rows if state(r.get("county", ""))))
     while True:

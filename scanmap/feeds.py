@@ -103,7 +103,11 @@ class _Poller:
 
 # ------------------------------------------------------------------- CHART
 class ChartFeed(_Poller):
-    """Maryland CHART traffic incidents, filtered to the covered counties."""
+    """Maryland CHART (MDOT State Highway Administration) traffic incidents, filtered to the covered counties.
+    The same feed lists backups its operators see and weather trouble on a road; those are not calls, so they are kept
+    here for the road colors and the road conditions instead."""
+    backups: list = []                    # [[lat, lon], ...]
+    weather: list = []                    # [{id, text, county, lat, lon}, ...]
 
     def __init__(self, url: str, counties: list[str]):
         super().__init__()
@@ -116,7 +120,7 @@ class ChartFeed(_Poller):
         rows = data.get("features") or data.get("data") or data if isinstance(data, (dict, list)) else []
         if isinstance(rows, dict):
             rows = rows.get("incidents") or rows.get("items") or []
-        now_open, out = {}, []
+        now_open, out, backups, weather = {}, [], [], []
         for row in rows:
             a = row.get("attributes", row) if isinstance(row, dict) else {}
             g = row.get("geometry") or {}
@@ -129,6 +133,14 @@ class ChartFeed(_Poller):
                 continue
             etype = low.get("type")
             desc_l = str(low.get("description") or "").lower()
+            if etype in (251, 253) and not low.get("closed") and low.get("lat") and low.get("lon"):
+                if etype == 251:
+                    backups.append([round(float(low["lat"]), 5), round(float(low["lon"]), 5)])
+                else:
+                    weather.append({"id": str(low.get("id")), "text": str(low.get("description") or ""),
+                                    "county": _county(county) or county.replace(" County", ""),
+                                    "lat": float(low["lat"]), "lon": float(low["lon"])})
+                continue
             if (etype is not None and etype != 2) or "action event" in desc_l or "safety message" in desc_l:
                 continue          # only traffic incidents (crashes, debris, disabled vehicles blocking lanes)
             key = f"chart:{low.get('id') or low.get('objectid') or low.get('incidentid')}"
@@ -159,6 +171,7 @@ class ChartFeed(_Poller):
             if key not in now_open:
                 r.closed = True
                 out.append(r)
+        ChartFeed.backups, ChartFeed.weather = backups, weather
         self.open = now_open
         return out
 
@@ -185,7 +198,8 @@ class DelDotFeed(_Poller):
             if typ.get("code") not in ("I",) and "emergency" not in tname.lower():
                 continue                                   # construction, planned closures, notices
             w = a.get("where") or {}
-            text = " ".join(str(w.get("location") or "").split())
+            from .conditions import no_house_number
+            text = no_house_number(" ".join(str(w.get("location") or "").split()))
             if w.get("lat") is None or w.get("lon") is None or not text:
                 continue
             up = text.upper()

@@ -307,6 +307,8 @@ html.fit169 #temps b{font-size:23px}
 #map.z-mid .lbl.minor,#map.z-low .lbl.minor{display:none}
 .rw{width:18px;height:18px;transform:translate(-50%,-50%);border-radius:4px;display:flex;align-items:center;justify-content:center;font:800 11px Inter,sans-serif;box-shadow:0 0 0 2px #0b1726}
 .rw.work{background:#ff8c1a;color:#1a0d00;border-radius:3px 3px 9px 9px}
+.rw.weather{background:#c9d3dc;color:#07111d;border-radius:50%}
+.rw.flood{background:#2f9bff;color:#fff;border-radius:50% 50% 50% 50%/62% 62% 38% 38%}
 .rw.closure{background:#e8edf3;color:#c40000;border:2px solid #c40000;border-radius:50%}
 .rw.focus{transform:translate(-50%,-50%) scale(1.5)}
 #map.z-far .rw.work:not(.focus),#map.z-low .rw.work:not(.focus){display:none}
@@ -655,7 +657,7 @@ map.on('zoomend', zoomClass); zoomClass();
 const legend = L.control({position:'bottomleft'});
 legend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.innerHTML =
   '<div id="flowLegend"></div>' +
-  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="radar"></i>Radar, last 2 hours</div><div><span class="rw closure"></span>Road closed</div><div><span class="rw work"></span>Lane closure / work zone</div><div><span class="pw"></span>Power outage</div><div><span class="sf"></span>Public safety notice</div><div id="wxLegend"></div>' +
+  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="radar"></i>Radar, last 2 hours</div><div><span class="rw closure"></span>Road closed</div><div id="floodLegend"></div><div><span class="rw work"></span>Lane closure / work zone</div><div><span class="pw"></span>Power outage</div><div><span class="sf"></span>Public safety notice</div><div id="wxLegend"></div>' +
   '<div class="credit" id="musicCredit"></div>';
   return d; };
 legend.addTo(map);
@@ -698,7 +700,7 @@ function stretch(s, D) {   // points along the road within D meters of the snapp
 const flowLegend = who => (who && who !== 'tt' ? `<div style="font-weight:600">${who} highways</div>` : '')
   + [...(who ? [['#3ddc84', 'Traffic moving']] : []), ...(who && who !== 'tt' ? [['#ffd23f', 'A little slow']] : []), ['#ff3b3b', 'Slowdown, backup or jam']]
     .map(([c, t]) => `<div><i style="background:${c}"></i>${t}</div>`).join('');
-// Reported trouble is red whatever the colors come from: congestion HERE reports, jams Waze drivers report (passed along by
+// Reported trouble is red whatever the colors come from: congestion HERE reports, backups Maryland's highway operators report, jams Waze drivers report (passed along by
 // DelDOT, Delaware only), our own sensor slowdowns, and any crash, closure or work zone whose details mention a delay.
 const DELAY = /\b(delays?|back(ed)?[ -]?ups?|backs? up|backed|jam(med)?|congest\w*|stop(ped)?[ -]and[ -]go|stopped traffic|traffic (is )?(stopped|slow\w*|heavy)|stand ?still|heavy traffic|slow[ -]?downs?|slow(ed|ing)?[ -]traffic|slowing|queues?|gridlock)\b/i;
 const NO_DELAY = /\b(no|without|minimal) (major |significant |traffic )?(delays?|back[ -]?ups?|congestion|slow ?downs?)\b/ig;
@@ -708,6 +710,7 @@ function reportedRed() {                     // -> stretches of road to color re
   const out = (lastCond?.jams || []).slice(), spot = (la, lo, m) => {
     const hit = la != null && lo != null && snap(la, lo);
     if (hit && hit.d < 400) out.push(stretch(hit, m)); };
+  for (const [la, lo] of lastCond?.backups || []) spot(la, lo, 1600);
   for (const w of wazeJams) if (Date.now() - w.at < 2700e3) spot(w.la, w.lo, 900);
   for (const i of incidents) if (i.phase !== 'cleared' && (i.source === 'Speeds' || (i.category === 'crash' && saysDelay(`${i.nature} ${i.details}`)))) spot(i.lat, i.lon, 1600);
   // a work zone's standing "expect delays" isn't a delay happening now
@@ -778,6 +781,7 @@ function drawOwn(speeds, de) {
 // Colors follow the National Weather Service's hazard map colors. Warnings are solid outlines,
 // watches are dashed. Anything not listed falls back to red (warning) or yellow (watch).
 const WX_COLORS = {
+  'Snow Emergency':'#7fd8ff',
   'Tornado Warning':'#ff0000', 'Tornado Watch':'#ffff00', 'Extreme Wind Warning':'#ff8c00',
   'Severe Thunderstorm Warning':'#ffa500', 'Severe Thunderstorm Watch':'#db7093',
   'Flash Flood Warning':'#8b0000', 'Flash Flood Emergency':'#8b0000', 'Flash Flood Watch':'#2e8b57',
@@ -882,14 +886,16 @@ function drawAlerts(alerts) {
 const roadLayer2 = L.layerGroup().addTo(map);
 let roadList = [];
 function drawRoadwork(list) {
-  const key = JSON.stringify((list || []).map(r => r.id));
+  const key = JSON.stringify((list || []).map(r => [r.id, r.kind, r.where, r.detail]));
   if (key === drawRoadwork.last) return;                // unchanged: keep the markers (and the tour) as they are
   drawRoadwork.last = key;
   roadLayer2.clearLayers();
   roadList = (list || []).filter(r => r.lat != null);
+  const fl = document.getElementById('floodLegend');
+  if (fl) fl.innerHTML = [['flood', 'Flooded road'], ['weather', 'Weather hazard']].filter(([k]) => roadList.some(r => r.kind === k)).map(([k, t]) => `<div><span class="rw ${k}"></span>${t}</div>`).join('');      // listed only while there is one
   for (const r of roadList)
     r.marker = L.marker([r.lat, r.lon], {pane:'labelPane', interactive:false, keyboard:false,
-      icon:L.divIcon({className:'', html:`<div class="rw ${r.kind}">${r.kind === 'closure' ? '' : '!'}</div>`, iconSize:[0, 0]})}).addTo(roadLayer2);
+      icon:L.divIcon({className:'', html:`<div class="rw ${r.kind}">${r.kind === 'closure' ? '' : r.kind === 'flood' ? '≈' : '!'}</div>`, iconSize:[0, 0]})}).addTo(roadLayer2);
 }
 
 // ---------- radar: the last 2 hours of NWS NEXRAD, looping ----------
@@ -1693,9 +1699,9 @@ function showRoad(r) {
   document.querySelectorAll('.rw.focus').forEach(x => x.classList.remove('focus'));
   r.marker?.getElement()?.querySelector('.rw')?.classList.add('focus');
   map.flyTo([r.lat, r.lon], 13, {duration:1.4});
-  const closed = r.kind === 'closure';
+  const closed = r.kind === 'closure', flood = r.kind === 'flood', wxr = r.kind === 'weather';
   areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:300, className:'areaPop', offset:[0, -8]}).setLatLng([r.lat, r.lon])
-    .setContent(`<h3><span class="rwtag" style="background:${closed ? '#c40000' : '#ff8c1a'};color:${closed ? '#fff' : '#1a0d00'}">${r.bb ? 'Bay Bridge' : closed ? 'Road closed' : 'Work zone'}</span></h3>
+    .setContent(`<h3><span class="rwtag" style="background:${closed ? '#c40000' : flood ? '#2f9bff' : wxr ? '#c9d3dc' : '#ff8c1a'};color:${closed || flood ? '#fff' : '#1a0d00'}">${r.bb ? 'Bay Bridge' : closed ? 'Road closed' : flood ? 'Flooded road' : wxr ? 'Weather hazard' : 'Work zone'}</span></h3>
       <div class="where">${esc(r.where)}${r.county ? ` · ${esc(r.county.replace(' (DE)', ''))} County` : ''}</div>
       ${r.detail ? `<div class="det">${esc(r.detail)}</div>` : ''}`);
   setTimeout(() => showingArea === 'road' && openCard(), 900);
@@ -1795,9 +1801,9 @@ function lineUp(which, peek) {            // peek: only looking, leave the left-
     head = [...pubList.map(a => ({k:'public', id:pubKey(a)})),
             ...safety.map(i => ({k:'safety', id:i.id, secs:PUBLIC_SECS})),
             ...latest.map(i => ({k:'latest', id:i.id, secs:callSecs(i, cfg.rotate_10_plus || 30)}))];
-    rest = [...roadList.filter(r => r.kind === 'closure').map(road),
+    rest = [...roadList.filter(r => r.kind === 'closure').map(road), ...roadList.filter(r => r.kind === 'flood' || r.kind === 'weather').map(road),
             ...incidents.filter(i => i.category === 'power' && open(i)).map(i => ({k:'power', id:i.id, secs:EXTRA_SECS})),
-            ...roadList.filter(r => r.kind !== 'closure').map(road),
+            ...roadList.filter(r => !['closure', 'flood', 'weather'].includes(r.kind)).map(road),
             ...incidents.filter(i => i.category !== 'power' && open(i) && !oldFeed(i) && !latest.includes(i) && !safety.includes(i))
               .map(i => ({k:'active', id:i.id, secs:callSecs(i, ACTIVE_SECS)}))];
   }
@@ -1986,7 +1992,7 @@ function nameOf(it) {                     // '' when it's gone or has nothing to
   if (x !== undefined) return x;
   if (it.k === 'alert') return (wxList.find(a => wxKey(a) === it.id) || {}).event || '';
   if (it.k === 'public') return (t => t && t[0] + t.slice(1).toLowerCase().replace(/ [a-z]/g, c => c.toUpperCase()))((pubList.find(a => pubKey(a) === it.id) || {}).title || '');
-  if (it.k === 'road') return (r => !r ? '' : r.bb ? 'Bay Bridge' : r.kind === 'closure' ? 'Road closures' : 'Work zones')(roadList.find(r => r.id === it.id));
+  if (it.k === 'road') return (r => !r ? '' : r.bb ? 'Bay Bridge' : r.kind === 'closure' ? 'Road closures' : r.kind === 'flood' ? 'Flooded roads' : r.kind === 'weather' ? 'Road conditions' : 'Work zones')(roadList.find(r => r.id === it.id));
   const i = incidents.find(i => i.id === it.id);
   return !i ? '' : it.k === 'power' ? 'Power outages' : it.k === 'safety' ? 'Public safety alert' : 'Latest incidents';
 }

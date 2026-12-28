@@ -154,8 +154,10 @@ class Poster:
             return None
         rows = [r for r in (self.map.get("conditions") or {}).get("roadwork") or [] if T.state(r.get("county", ""))
                 and not old(r, local.date())]
-        rows.sort(key=lambda r: (self.s["roads"].get(str(r["id"]), 0), r.get("kind") != "closure"))    # not mentioned lately first
+        rows.sort(key=lambda r: (self.s["roads"].get(str(r["id"]), 0), {"closure": 0, "flood": 1, "weather": 2}.get(r.get("kind"), 3)))    # not mentioned lately first
         hello = {7: "Before you head out: road work on Delmarva", 12: "Midday road check on Delmarva", 16: "Drive home check: road work on Delmarva"}
+        if any(r.get("kind") in ("flood", "weather") or "flood" in str(r.get("where")).lower() for r in rows[:3]):
+            hello = {7: "Before you head out: road trouble on Delmarva", 12: hello[12], 16: "Drive home check: road trouble on Delmarva"}
         return slot, rows[:3], hello[int(slot.rsplit("-", 1)[1])]
 
     async def look(self):
