@@ -816,6 +816,22 @@ class RunLogFeed(_Poller):
                                "VA" if county in ("Accomack", "Northampton") else "MD")
         self.done: dict[str, str] = {}
         self._waited = False
+        self.listed: set[tuple] = set()             # what the page listed at the last good look, and when that was
+        self.listed_at = 0.0
+
+    AHEAD = 3 * 3600                               # stamped further ahead than this: a wrong date, not a fast clock
+
+    def just_went_out(self, row: tuple, rows: set) -> bool:
+        """A call stamped ahead of the real time is taken as new only when the page itself shows it is: we looked
+        a few minutes ago and it wasn't there, now it is there, newer than every call we knew, the rest of the log is still the
+        one we knew, and it isn't an older entry whose time was changed."""
+        if not self.listed or time.time() - self.listed_at > 3 * self.every + 60 or row in self.listed:
+            return False
+        known = [x[0] for x in rows if x in self.listed and x[0] < time.time() + self.AHEAD]
+        if not known or row[0] < max(known):
+            return False
+        # (one that only fell off the bottom of the page is older than everything still on it)
+        return not any(x[1:] == row[1:] and x not in rows and x[0] > min(known) for x in self.listed)
 
     async def fetch(self) -> list[Report]:
         import random
@@ -827,9 +843,14 @@ class RunLogFeed(_Poller):
         async with httpx.AsyncClient(timeout=20, follow_redirects=True,
                                      headers={"User-Agent": "DelmarvaEMSMap/1.0 (private dashboard)"}) as c:
             page = (await c.get(self.url)).text
-            for rec in parse_run_log(page):
-                ts = run_log_time(rec)
-                if not ts or time.time() - ts > self.max_age or ts - time.time() > 3600:
+            recs = [(run_log_time(rec), rec) for rec in parse_run_log(page)]
+            rows = {(ts, rec["nature"], rec["address"]) for ts, rec in recs if ts}
+            for ts, rec in recs:
+                if not ts or time.time() - ts > self.max_age or ts - time.time() > self.AHEAD:
+                    continue
+                # ahead of the real time: shown (with the real time) only if it clearly just went out;
+                # otherwise it waits until its own time comes
+                if ts - time.time() > 60 and not self.just_went_out((ts, rec["nature"], rec["address"]), rows):
                     continue
                 nature = rec["nature"]
                 if nature.lower() in ("withheld", "stand by", "standby", "fire police", "assist", "drill"):
@@ -875,6 +896,8 @@ class RunLogFeed(_Poller):
                 self.done[key] = text
                 out.append(Report("Calls", self.name, text, county=county, posted_at=ts, key=key,
                                   lat=lat, lon=lon, fields=f))
+        if rows:
+            self.listed, self.listed_at = rows, time.time()
         return out
 
 
