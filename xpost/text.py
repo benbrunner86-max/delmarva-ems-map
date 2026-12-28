@@ -67,7 +67,7 @@ KIND = [(r"structure fire|house fire|dwelling|building fire", "#StructureFire", 
         (r"entrap", "#Crash", "🚗"), (r"mvc|mva|crash|collision|accident|vehicle", "#Crash", "🚗"),
         (r"gas|haz", "#Hazmat", "⚠️"), (r"water rescue|boat|drown", "#WaterRescue", "🚤"), (r"rescue", "#Rescue", "🚨"),
         (r"wires|tree|pole", "#StormDamage", "⚠️"), (r"fire|smoke", "#Fire", "🔥")]
-PLAINER = [(r"\bmvc\b|\bmva\b", "Crash"), (r"\s*-?\s*\bbls\b|\s*-?\s*\bals\b", ""), (r"\s+-\s+box$", ""), (r"\bw/\s*", "with ")]
+PLAINER = [(r"\bmvc\b|\bmva\b", "Crash"), (r"\s*-?\s*\bbls\b|\s*-?\s*\bals\b", ""), (r"\s+-\s+box$", ""), (r"\bw/\s*", "with "), (r"^F\s+(?=[A-Z])", ""), (r"\blp\b", "LP")]
 
 
 def call_kind(i: dict) -> tuple[str, str] | None:
@@ -101,11 +101,13 @@ def call_post(i: dict) -> str | None:
     c, st = i.get("county", ""), state(i.get("county", ""))
     road = i.get("cross_streets") or i.get("road") or ""             # the road, never a house number or hundred block
     road = re.sub(r"^\d+\s+(block of\s+)?", "", road)
-    place = f"{i.get('town')}, {c.replace(' (DE)', '')} County, {st}"
+    town, county = str(i.get("town") or ""), f"{c.replace(' (DE)', '')} County"
+    town = "" if town.lower() in (county.lower(), c.lower()) else town          # some calls name only the county
+    place = ", ".join(x for x in (town, county, st) if x)
     where = f"{road}, {place}" if road and road.lower() not in place.lower() else place
     note = f"Reported around {clock(i['first_called'])}. Early dispatch info, not confirmed."
     return fit([f"{e} {call_name(i)}: {where}", note, "Watch the live map 24/7:"],
-               [t, tag(i.get("town", "") + st), county_tag(c), "#Delmarva", tag(NAMES.get(st, ""))])
+               [t, tag(town + st) if town else "", county_tag(c), "#Delmarva", tag(NAMES.get(st, ""))])
 
 
 # ---------- weather ----------
@@ -164,7 +166,8 @@ def roads_post(rows: list[dict], hello: str) -> str | None:
 def short_post(url: str, day: dt.date) -> str:
     n = day.toordinal()
     hello = ["Good morning, Delmarva!", "Rise and shine, Delmarva!", "Here's your day, Delmarva:", "Heading out the door, Delmarva?"][n % 4]
-    join = ["Join our live stream 24/7 for alerts, radar and calls:", "For alerts around the clock, join the 24/7 stream:",
-            "Radar, alerts and road closures, live 24/7:"][n % 3]
-    return fit([f"☀️ {hello} {day:%A}'s forecast for the whole Shore in 30 seconds:", url, join],
-               ["#Delmarva", "#mdwx", "#dewx", "#EasternShore", "#WeatherForecast"])
+    join = ["Want alerts, radar and calls 24/7? Join our live stream: Delmarva Incidents Now on YouTube.",
+            "For alerts around the clock, join the 24/7 live stream: Delmarva Incidents Now on YouTube.",
+            "Radar, alerts and road closures, live 24/7: come watch Delmarva Incidents Now on YouTube."][n % 3]
+    return fit([f"☀️ {hello} {day:%A}'s forecast for the whole Shore in 30 seconds.", join],
+               ["#Delmarva", "#mdwx", "#dewx", "#EasternShore", "#WeatherForecast"], link=url)     # one link, so X shows the Short itself

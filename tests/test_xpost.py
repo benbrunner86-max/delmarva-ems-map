@@ -27,6 +27,14 @@ def test_crash_wording():
     assert T.call_post(call(nature="Mvc - Bls", category="crash")).startswith("🚗 Crash: ")
 
 
+def test_small_things():
+    p = T.call_post(call(nature="F Lp Gas Leak", category="other", town="Talbot County", county="Talbot", road="Washington Street"))
+    assert p.startswith("⚠️ LP Gas Leak: Washington Street, Talbot County, MD\n")
+    import datetime as dt
+    s = T.short_post("https://youtube.com/shorts/abc", dt.date(2026, 12, 28))
+    assert s.count("http") == 1 and s.endswith("/shorts/abc") and "live stream" in s or "live 24/7" in s
+
+
 def test_everything_fits():
     a = {"event": "High Wind Warning", "counties": T.MD + T.DE + T.VA, "ends": "2026-12-28T19:00:00-05:00", "note": "gusts to 65 mph " * 10}
     assert T.size(T.alert_post("High Wind Warning", [a])) <= 280
