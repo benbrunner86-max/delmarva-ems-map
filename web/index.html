@@ -1380,22 +1380,28 @@ function render() {
       <small>${esc(i.first_called_local)} · ${esc(i.town)}, ${esc(i.county)}${listLoc(i) ? ' · ' + esc(listLoc(i)) : ''}</small></button></li>`).join('');
 }
 
-// ---- after an update to this page on the server, reload so the 24/7 stream picks it up (checked every 10 min,
-// never in the middle of a new call's hold or a radar/wind show)
+// ---- after an update to this page on the server, the 24/7 stream picks it up by itself: a tiny check every minute (only
+// the file's date, not the page), then a reload at the next break in the rotation (see step), so never in the middle
+// of a call, a radar or wind show, or a tornado warning
+let updateReady = false;
+const pageUrl = () => location.href.split('#')[0];
+const pageMark = () => fetch(pageUrl(), {method:'HEAD', cache:'no-store'}).then(r => r.ok ? (r.headers.get('last-modified') || r.headers.get('etag') || '') : null);
+function reloadIfUp() { pageMark().then(m => { if (m !== null) location.reload(); }).catch(() => {}); }   // only while the server answers
 (function () {
-  let first = null;
+  let mark = null, first = null;
   const sig = t => t.length + ':' + [...t].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 0);
   async function check() {
     try {
-      const t = await fetch(location.href.split('#')[0], {cache:'no-store'}).then(r => r.ok ? r.text() : null);
+      const m = await pageMark();
+      if (m === null || (mark !== null && m && m === mark)) return;
+      const t = await fetch(pageUrl(), {cache:'no-store'}).then(r => r.ok ? r.text() : null);
       if (!t || t.indexOf('</html>') < 0) return;
       const s = sig(t);
-      if (first === null) { first = s; return; }
-      const holding = [...newUntil.values()].some(v => v > Date.now());
-      if (s !== first && !holding && !radarMode && !tornadoOn) location.reload();
+      if (first === null) first = s;
+      updateReady = s !== first; mark = m;
     } catch (e) {}
   }
-  setTimeout(check, 30e3); setInterval(check, 10 * 60e3);
+  setTimeout(check, 5e3); setInterval(check, 60e3);
 })();
 
 // ---- traffic camera under the call list: the nearest public camera, only if within a mile of the call
@@ -1716,6 +1722,7 @@ function step() {
   clearTimeout(rotateTimer);
   if (tornadoShow()) return;
   if (tornadoOn) tornadoOff();
+  if (updateReady) reloadIfUp();
   radarStop();
   flashLayer.clearLayers();
   document.querySelectorAll('.rw.focus').forEach(x => x.classList.remove('focus'));
