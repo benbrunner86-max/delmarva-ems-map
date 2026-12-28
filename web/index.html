@@ -2006,11 +2006,15 @@ function toneFor(i) {
   playTone(seg => { seg([[a[0], 1]], 0, a[1]); seg([[b[0], 1]], a[1], b[1]); }, a[1] + b[1]);
 }
 // a newly issued Tornado Warning: four buzzy alarm beats (618 Hz with overtones), each fading out
-function toneTornado() {
+// then two beats every 10 seconds for as long as a warning is in effect
+let torToneAt = 0;
+function toneTornado(beats = 4) {
   if (!STREAM_VIEW && !music.on && !TOR_TEST) return;
+  torToneAt = Date.now();
   const parts = [[618, 1], [1236, 0.45], [1854, 0.2], [580, 0.25]];
-  playTone(seg => { for (let k = 0; k < 4; k++) seg(parts, k * 2.25, 1.55, 0.75); }, 3 * 2.25 + 1.55);
+  playTone(seg => { for (let k = 0; k < beats; k++) seg(parts, k * 2.25, 1.55, 0.75); }, (beats - 1) * 2.25 + 1.55);
 }
+setInterval(() => { if (tornadoes().length && Date.now() - torToneAt >= 9900) toneTornado(2); }, 200);
 // seg(parts, start, len, fade): parts = [[freq, level], ...]; fade = seconds of slow fade at the end
 function playTone(build, secs) {
   try {
@@ -2038,8 +2042,9 @@ function playTone(build, secs) {
       });
     });
     if (music.on && !music.audio.paused) {                               // music steps back while it sounds
-      const v = music.audio.volume; music.audio.volume = 0.06;
-      setTimeout(() => { music.audio.volume = v; }, secs * 1000 + 300);
+      music.audio.volume = 0.06; clearTimeout(playTone.t);            // overlapping sounds: back up after the last one
+      playTone.until = Math.max(playTone.until || 0, Date.now() + secs * 1000 + 300);
+      playTone.t = setTimeout(() => { music.audio.volume = 0.3; }, playTone.until - Date.now());
     }
   } catch (e) {}
 }
