@@ -468,10 +468,14 @@ function useCarto(key) {
                        else { tiles.addTo(map).bringToBack(); map.removeLayer(streetNames); } };
   map.on('zoomend', swap); swap();
 }
-// With a TomTom key: live traffic colors on every road. TomTom's free plan allows 50,000 map images a
-// day, and a 24/7 stream zooming to a new call every minute uses a lot of them, so: the street map
-// stays CARTO's when a CARTO key is set (TomTom then supplies only the traffic layer), the traffic
-// layer refreshes every 10 minutes, and it isn't drawn when zoomed all the way out.
+// With a TomTom key: live traffic colors on every road. TomTom's free plan is about 200,000 images a month, and a
+// 24/7 stream moving to a new spot every few seconds would use that up in days, so:
+//   - the street map stays CARTO's when a CARTO key is set; TomTom supplies only the traffic layer
+//   - big (512-pixel) images, a quarter as many; each is kept and used again for 10 minutes
+//   - the stream shows traffic on the wide map, at crashes and at closures and work zones, not at every call
+//   - a daily allowance, spread evenly over the day, that close-up views can't take below what the wide map needs
+// When TomTom refuses (out of credits) the free Maryland highway sensors take over by themselves, and TomTom is tried again
+// every half hour.
 let ttFlow = null;
 function useTomTom(key) {
   if (!key) return;
@@ -481,12 +485,61 @@ function useTomTom(key) {
       {maxZoom:20, attribution:'&copy; TomTom'}).addTo(map).bringToBack();
     document.getElementById('map').classList.add('tt');
   }
-  ttFlow = L.tileLayer(`https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}&t={t}`,
-    {pane:'trafficPane', maxZoom:20, minZoom:8, opacity:.9, attribution:'Traffic &copy; TomTom',
-     updateWhenZooming:false, updateWhenIdle:true, keepBuffer:1, t:() => Math.floor(Date.now() / 600000)}).addTo(map);
-  setInterval(() => ttFlow.redraw(), 600000);
-  trafficLayer.clearLayers();                   // TomTom covers every road; the sensor stretches aren't needed
+  ttFlow = new FlowLayer({pane:'trafficPane', key, tileSize:512, zoomOffset:-1, maxZoom:20, minZoom:7, opacity:.9, attribution:'Traffic &copy; TomTom',
+    updateWhenZooming:false, updateWhenIdle:true, keepBuffer:0}).addTo(map);
+  setInterval(() => flowDown ? flowRetry(key) : ttFlow.redraw(), 600000);
+  let here = flowHere();                        // images left blank at one stop are filled in when the next one wants traffic
+  map.on('moveend', () => { const h = flowHere(); if (h !== here) { here = h; if (!flowDown && map.hasLayer(ttFlow)) ttFlow.redraw(); } });
+  drawTraffic(lastCond?.speeds);
 }
+let flowDown = false, flowTriedAt = 0;         // TomTom is refusing: the Maryland sensors are on instead
+const FLOW_KEEP = 600e3, FLOW_DAY = location.pathname.includes('/public/') ? 5000 : 800, FLOW_MAX = FLOW_DAY / 8, FLOW_SAVE = 60;
+const flowTiles = new Map();                   // url -> {at, blob address or a promise of one}
+const flowUse = (() => { try { const u = JSON.parse(localStorage.getItem('flowUse')); if (u && u.at <= Date.now() && u.left >= 0) return u; } catch (e) {} return {left:200, at:Date.now()}; })();
+function flowSpend(closeUp) {                  // false: over the allowance for now
+  const t = Date.now();
+  flowUse.left = Math.min(FLOW_MAX, flowUse.left + (t - flowUse.at) / 864e5 * FLOW_DAY); flowUse.at = t;
+  if (flowUse.left < (closeUp ? FLOW_SAVE : 1)) return false;
+  flowUse.left--;
+  try { localStorage.setItem('flowUse', JSON.stringify(flowUse)); } catch (e) {}
+  return true;
+}
+const flowUrl = (key, z, x, y) => `https://api.tomtom.com/traffic/map/4/tile/flow/relative0/${z}/${x}/${y}.png?key=${encodeURIComponent(key)}&tileSize=512`;
+function flowTile(url, closeUp) {
+  const t = Date.now(), have = flowTiles.get(url);
+  if (have && t - have.at < FLOW_KEEP) return have.src;
+  if (flowDown || !flowSpend(closeUp)) return Promise.resolve('');
+  for (const [u, x] of flowTiles) if (t - x.at > FLOW_KEEP * 1.5) { flowTiles.delete(u); x.src.then(b => b && URL.revokeObjectURL(b)); }
+  const src = fetch(url).then(async res => {
+    if (res.ok) return URL.createObjectURL(await res.blob());
+    if (res.status === 403 || res.status === 429) flowOff();
+    flowTiles.delete(url); return '';
+  }).catch(() => { flowTiles.delete(url); return ''; });
+  flowTiles.set(url, {at:t, src});
+  return src;
+}
+function flowOff() {
+  flowTriedAt = Date.now();
+  if (flowDown) return;
+  flowDown = true; map.removeLayer(ttFlow); drawTraffic(lastCond?.speeds);
+}
+async function flowRetry(key) {
+  if (Date.now() - flowTriedAt < 1700e3) return;
+  flowTriedAt = Date.now();
+  try { if (!(await fetch(flowUrl(key, 7, 36, 48))).ok) return; } catch (e) { return; }
+  flowDown = false; if (!tornadoOn) ttFlow.addTo(map); drawTraffic(lastCond?.speeds);
+}
+// on the stream, up close: only where traffic is part of the story
+const flowHere = () => !STREAM_VIEW || showingArea === 'road' || (!showingArea && focusId && incidents.find(i => i.id === focusId)?.category === 'crash');
+const FlowLayer = L.GridLayer.extend({
+  createTile(c, done) {
+    const img = document.createElement('img'), z = c.z + this.options.zoomOffset, closeUp = c.z > 8;
+    img.alt = ''; img.style.visibility = 'hidden';
+    if (closeUp && !flowHere()) { setTimeout(() => done(null, img)); return img; }
+    flowTile(flowUrl(this.options.key, z, c.x, c.y), closeUp).then(b => { if (b) { img.src = b; img.style.visibility = ''; } done(null, img); });
+    return img;
+  }
+});
 
 // ---------- panes: weather alerts under traffic, traffic under labels, labels under pins ----------
 map.createPane('radarPane').style.zIndex = 405;
@@ -590,7 +643,7 @@ map.on('zoomend', zoomClass); zoomClass();
 // ---------- legend ----------
 const legend = L.control({position:'bottomleft'});
 legend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.innerHTML =
-  '<div><i style="background:#3ddc84"></i>Traffic moving</div><div><i style="background:#ffd23f"></i>Slower than normal</div><div><i style="background:#ff3b3b"></i>Heavy traffic</div>' +
+  '<div id="flowLegend"></div>' +
   '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="radar"></i>Radar, last 2 hours</div><div><span class="rw closure"></span>Road closed</div><div><span class="rw work"></span>Lane closure / work zone</div><div><span class="pw"></span>Power outage</div><div><span class="sf"></span>Public safety notice</div><div id="wxLegend"></div>' +
   '<div class="credit" id="musicCredit"></div>';
   return d; };
@@ -631,9 +684,14 @@ function stretch(s, D) {   // points along the road within D meters of the snapp
     return out; };
   return [...walk(-1).reverse(), c, ...walk(1)];
 }
+const flowLegend = tt => ['#3ddc84', '#ffd23f', '#ff3b3b'].map((c, k) => `<div><i style="background:${c}"></i>${
+  (tt ? ['Traffic moving', 'Slower than normal', 'Heavy traffic'] : ['MD highways: 50+ mph', '30 to 49 mph', 'Under 30 mph'])[k]}</div>`).join('');
 function drawTraffic(speeds) {
   trafficLayer.clearLayers();
-  if (ttFlow) return;   // TomTom already colors every road
+  const lg = document.getElementById('flowLegend'), own = !ttFlow || flowDown;
+  const key = !own ? 'tt' : (speeds || []).length ? 'md' : '';            // the legend says what's really on the map, or nothing
+  if (lg && lg.dataset.k !== key) { lg.dataset.k = key; lg.innerHTML = key ? flowLegend(key === 'tt') : ''; }
+  if (!own) return;   // TomTom already colors every road
   for (const s of speeds || []) {
     const hit = snap(s.lat, s.lon); if (!hit || !TCOL[s.level]) continue;
     const line = stretch(hit, 2200);
@@ -1813,7 +1871,7 @@ function tornadoShow() {
 function tornadoOff() {
   tornadoOn = ''; torShots = []; torMark.clearLayers();
   map.removeLayer(nameLayer); mapEl.classList.remove('tor-show', 'tor-close');
-  if (ttFlow) ttFlow.addTo(map);
+  if (ttFlow && !flowDown) ttFlow.addTo(map);
   radarFrame(radarFrames.length - 1);
   return false;
 }
