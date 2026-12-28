@@ -28,6 +28,9 @@ else
 fi
 VAL=$(printf '%s' "$VAL" | tr -d '[:space:]')
 [[ -z "$VAL" ]] && { echo "No key entered; nothing changed."; exit 1; }
+if [[ $NAME != SOURCE && ! "$VAL" =~ ^[A-Za-z0-9_.=/+%~:-]{16,}$ ]] || [[ $NAME == BUFFER_API_KEY && ! "$VAL" =~ ^[A-Za-z0-9_./=-]{16,}$ ]]; then
+  echo "That doesn't look like a key (maybe something else was on the clipboard); nothing changed."; exit 1
+fi
 if grep -q "^$NAME=" "$ENV_FILE"; then
   sed -i "s|^$NAME=.*|$NAME=$VAL|" "$ENV_FILE"
 else
