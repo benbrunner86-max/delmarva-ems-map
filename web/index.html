@@ -1750,9 +1750,9 @@ function nameOf(it) {                     // '' when it's gone or has nothing to
   if (x !== undefined) return x;
   if (it.k === 'alert') return (wxList.find(a => wxKey(a) === it.id) || {}).event || '';
   if (it.k === 'public') return (t => t && t[0] + t.slice(1).toLowerCase().replace(/ [a-z]/g, c => c.toUpperCase()))((pubList.find(a => pubKey(a) === it.id) || {}).title || '');
-  if (it.k === 'road') return (r => !r ? '' : r.bb ? 'Bay Bridge' : r.kind === 'closure' ? 'Road closures' : 'Work zone')(roadList.find(r => r.id === it.id));
+  if (it.k === 'road') return (r => !r ? '' : r.bb ? 'Bay Bridge' : r.kind === 'closure' ? 'Road closures' : 'Work zones')(roadList.find(r => r.id === it.id));
   const i = incidents.find(i => i.id === it.id);
-  return !i ? '' : it.k === 'power' ? 'Power outage' : it.k === 'safety' ? 'Public safety alert' : 'Latest incidents';
+  return !i ? '' : it.k === 'power' ? 'Power outages' : it.k === 'safety' ? 'Public safety alert' : 'Latest incidents';
 }
 // What's next and when. The calls count as one item, "Latest incidents": while they play, this looks past them to
 // whatever follows, and the countdown runs to the end of the whole group.
