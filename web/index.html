@@ -750,6 +750,7 @@ function drawRoadwork(list) {
 // all of Delmarva and plays the 2-hour loop bold for about 45 seconds. A new call ends it early.
 const RADAR_URL = 'https://mesonet.agron.iastate.edu/cgi-bin/wms/nexrad/n0q-t.cgi';
 const RADAR_FAINT = .35, RADAR_BOLD = .8, RADAR_SHOW = 45e3;
+let tornadoOn = '';                        // the tornado warning holding the screen (see the rotation)
 let radarFrames = [], radarIdx = 0, radarTimer = null, radarMode = false, radarEndTimer = null;
 const radarBadge = L.control({position:'topright'});
 radarBadge.onAdd = () => { const d = L.DomUtil.create('div', 'radarBadge'); d.id = 'radarBadge'; return d; };
@@ -808,7 +809,7 @@ function radarLayersOn() {                // the whole loop during the show, onl
 }
 function radarFrame(i) {
   radarIdx = i;
-  const op = radarMode ? RADAR_BOLD : RADAR_FAINT;
+  const op = radarMode || tornadoOn ? RADAR_BOLD : RADAR_FAINT;
   radarFrames.forEach((f, k) => f.layer.setOpacity(k === i ? op : 0));
   const t = radarFrames[i] && new Date(radarFrames[i].t);
   if (t) document.getElementById('radarBadge').innerHTML = `Radar <b>${esc(t.toLocaleTimeString('en-US',
@@ -1240,13 +1241,20 @@ function applyConditions(cond, sample) {
   const fresh = warnList.find(a => a.id && !seenWarn.has(a.id));
   if (condLoads++ && warnList.some(a => a.id && !seenWarn.has(a.id) && a.event === 'Tornado Warning')) toneTornado();
   warnList.forEach(a => a.id && seenWarn.add(a.id));
-  if (fresh && condLoads > 1 && !sample) { showArea(fresh); return; }
+  // a tornado warning takes the screen over, and gives it back the moment it has ended or been cancelled
+  if (tornadoes().length ? !tornadoOn || !tornadoes().some(a => tornadoKey(a) === tornadoOn) : tornadoOn) { if (tornadoes().length) cut(); step(); return; }
+  // a new AMBER, Silver, Blue... alert pops up right away too, like a new call
+  pubList = cond.public_alerts || [];
+  const freshPub = pubList.find(a => !seenPub.has(pubKey(a)));
+  pubList.forEach(a => seenPub.add(pubKey(a)));
+  if (freshPub && condLoads > 1 && !sample && !tornadoOn) { showPublic(freshPub, NEW_HOLD); return; }
+  if (fresh && condLoads > 1 && !sample && !tornadoOn) { showArea(fresh); return; }
 }
 
 // ---------- state ----------
 let incidents = [];          // from server or demo
 const markers = new Map();   // id -> marker
-const NEW_HOLD = 60;                    // a brand-new call: flash it on the board and stay on it this many seconds
+const NEW_HOLD = 45;                    // a brand-new call: flash it on the board and stay on it this many seconds
 const newUntil = new Map();             // call id -> time its flash and hold end
 let focusId = null, rotateTimer = null, nextSwitchAt = 0, curSecs = -1;
 let ring = null;
@@ -1372,7 +1380,7 @@ function render() {
       const s = sig(t);
       if (first === null) { first = s; return; }
       const holding = [...newUntil.values()].some(v => v > Date.now());
-      if (s !== first && !holding && !radarMode) location.reload();
+      if (s !== first && !holding && !radarMode && !tornadoOn) location.reload();
     } catch (e) {}
   }
   setTimeout(check, 30e3); setInterval(check, 10 * 60e3);
@@ -1444,7 +1452,7 @@ function overview() {
 // shown, and the crawl lists it for a couple of minutes after.
 var condLoads = 0;   // no tornado tone for warnings already out when the page opens
 let wxList = [], warnList = [], minorList = [], showingArea = false, areaPopup = null, areaSecs = 10,
-    seenWarn = new Set(), minorUntil = 0, lastCond = null;
+    seenWarn = new Set(), minorUntil = 0, lastCond = null, pubList = [], seenPub = new Set();
 const minorWindow = () => Date.now() < minorUntil;
 const flashLayer = L.layerGroup().addTo(map);
 function showRoad(r) {
@@ -1467,6 +1475,28 @@ function showRoad(r) {
   schedule();
   return true;
 }
+// AMBER, Silver, Blue... alerts have no spot on the map: a card over the whole peninsula (the crawl has the full text)
+const pubKey = a => `${a.kind}|${String(a.text || '').slice(0, 60).toUpperCase()}`;
+const PUB_COLOR = {amber:'#ffbf00', silver:'#d5dde5', blue:'#4da3ff', purple:'#b98cff', yellow:'#ffe14d'};
+function showPublic(a, secs) {
+  if (!a) return false;
+  if (!playing) cut();
+  radarStop(); camHide();
+  showingArea = 'public'; areaSecs = secs || PUBLIC_SECS;
+  if (ring) { map.removeLayer(ring); ring = null; }
+  map.closePopup();
+  map.flyToBounds(OVERVIEW, {duration:1.4});
+  const c = PUB_COLOR[a.kind] || '#ff5a4d';
+  let text = String(a.text || '').replace(new RegExp('^' + a.title.replace(/[^\w ]/g, '.') + '[:\\s-]*', 'i'), '');
+  if (text.length > 420) text = text.slice(0, 420).replace(/\s+\S*$/, '') + ' …';
+  areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:420, className:'areaPop'}).setLatLng([37.95, -75.64])
+    .setContent(`<h3><span class="wxchip" style="background:${c};color:${inkOn(c)}">${esc(a.title)}</span></h3><div class="det" style="display:block;-webkit-line-clamp:unset;max-height:none">${esc(text)}</div>
+      ${a.ends ? `<div class="meta">In effect until ${esc(fmtEnd(a.ends))}</div>` : ''}`);
+  setTimeout(() => showingArea === 'public' && areaPopup.openOn(map), 1500);
+  render();
+  schedule();
+  return true;
+}
 function showArea(which) {
   const a = which;
   if (!a || typeof a !== 'object') return false;
@@ -1476,6 +1506,7 @@ function showArea(which) {
   if (!playing) cut();
   radarStop(); camHide();
   const minor = !shownAlways(a);
+  const tor = a.event === 'Tornado Warning';
   showingArea = minor ? 'minor' : 'warn'; areaSecs = EXTRA_SECS;
   flashLayer.clearLayers();
   if (minor) {                         // list it in the crawl and legend for a couple of minutes
@@ -1489,7 +1520,7 @@ function showArea(which) {
   map.closePopup();
   map.flyToBounds(b, {duration:1.4, padding:[40, 40], paddingTopLeft:[40, 150], maxZoom:11});
   const kind = {warning:'Warning', watch:'Watch', advisory:a.event === 'Air Quality Alert' ? 'Alert' : 'Advisory'}[a.kind] || '';
-  areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:280, className:'areaPop'}).setLatLng(b.getCenter())
+  areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:280, className:'areaPop'}).setLatLng(tor ? [b.getNorth(), b.getCenter().lng] : b.getCenter())
     .setContent(`<h3><span class="wxchip" style="background:${wxColor(a)};color:${inkOn(wxColor(a))}">${esc(a.event)}</span></h3>
       <div class="where">${esc(wxWhere(a))}</div>
       ${a.ends ? `<div class="meta">${kind} in effect until ${esc(fmtEnd(a.ends))}</div>` : ''}
@@ -1504,18 +1535,18 @@ function showArea(which) {
 // ---------- the rotation ----------
 // Two parts, over and over:
 //   weather, 5 minutes: radar, forecast radar, wind speeds, wind gusts, then every weather alert
-//   calls, 10 minutes: the 10 latest calls, then road closures, power outages, work zones and any other active call
+//   calls, 10 minutes: public safety alerts first, then the 10 latest calls, then road closures, power outages, work zones and any other active call
 // Each part goes through its list again until its time is up. Whatever it didn't get to comes first (after the radar
 // and winds, or after the latest calls) the next time, so nothing is left out however long the lists get.
-// A new call or a new warning breaks in right away; that time doesn't count, and what it interrupted plays again.
-const WX_BLOCK = 5 * 60e3, CALL_BLOCK = 10 * 60e3, LATEST = 10, EXTRA_SECS = 10, ACTIVE_SECS = 20;
+// A new call (45 seconds) or a new warning breaks in right away; that time doesn't count, and what it interrupted plays again.
+const WX_BLOCK = 5 * 60e3, CALL_BLOCK = 10 * 60e3, LATEST = 10, EXTRA_SECS = 10, ACTIVE_SECS = 20, PUBLIC_SECS = 30;
 let block = '', blockEnd = 0, queue = [], leftover = {wx:[], calls:[]}, now = null, playing = false, pausedAt = 0;
 // road-feed items (CHART, DelDOT, TomTom, HERE, slowdowns) more than 3 hours old stay on the board but drop out of
 // the rotation, even while the agency still lists them (a road closed all day doesn't need a zoom every time)
 const FEED_SRC = new Set(['CHART', 'TomTom', 'HERE', 'Speeds']), FEED_TOUR_HOURS = 3;
 const oldFeed = i => FEED_SRC.has(i.source) && Date.now() / 1000 - (i.first_called || 0) > FEED_TOUR_HOURS * 3600;
 const wxKey = a => a.id || `${a.event}|${(a.counties || []).join()}|${a.where || ''}`;
-const isShow = it => ['radar', 'forecast', 'wind', 'gust', 'latest'].includes(it.k);
+const isShow = it => ['radar', 'forecast', 'wind', 'gust', 'public', 'safety', 'latest'].includes(it.k);
 function lineUp(which) {
   const same = (a, b) => a.k === b.k && a.id === b.id;
   let head, rest;
@@ -1524,14 +1555,17 @@ function lineUp(which) {
     rest = [...warnList, ...minorList].map(a => ({k:'alert', id:wxKey(a)}));
   } else {
     const open = i => i.phase !== 'cleared' && i.phase !== 'under_control';
-    const latest = incidents.filter(i => i.category !== 'power' && !oldFeed(i))
+    const safety = incidents.filter(i => i.category === 'safety' && open(i));
+    const latest = incidents.filter(i => i.category !== 'power' && !oldFeed(i) && !safety.includes(i))
       .sort((a, b) => (b.first_called || 0) - (a.first_called || 0)).slice(0, LATEST);
     const road = r => ({k:'road', id:r.id});
-    head = latest.map(i => ({k:'latest', id:i.id, secs:cfg.rotate_10_plus || 30}));
+    head = [...pubList.map(a => ({k:'public', id:pubKey(a)})),
+            ...safety.map(i => ({k:'safety', id:i.id, secs:PUBLIC_SECS})),
+            ...latest.map(i => ({k:'latest', id:i.id, secs:cfg.rotate_10_plus || 30}))];
     rest = [...roadList.filter(r => r.kind === 'closure').map(road),
             ...incidents.filter(i => i.category === 'power' && open(i)).map(i => ({k:'power', id:i.id, secs:EXTRA_SECS})),
             ...roadList.filter(r => r.kind !== 'closure').map(road),
-            ...incidents.filter(i => i.category !== 'power' && open(i) && !oldFeed(i) && !latest.includes(i))
+            ...incidents.filter(i => i.category !== 'power' && open(i) && !oldFeed(i) && !latest.includes(i) && !safety.includes(i))
               .map(i => ({k:'active', id:i.id, secs:ACTIVE_SECS}))];
   }
   const first = leftover[which].map(x => rest.find(y => same(x, y))).filter(Boolean);     // still there: these go first
@@ -1550,12 +1584,32 @@ function play(it) {                       // false: it's gone, or there's nothin
   if (it.k === 'wind') { if (!seatWinds().length) return false; windShow('speed'); return true; }
   if (it.k === 'gust') { if (!winds.some(w => w.gust != null)) return false; windShow('gust'); return true; }
   if (it.k === 'alert') return showArea(wxList.find(a => wxKey(a) === it.id));
+  if (it.k === 'public') return showPublic(pubList.find(a => pubKey(a) === it.id));
   if (it.k === 'road') return showRoad(roadList.find(r => r.id === it.id));
   if (!incidents.some(i => i.id === it.id)) return false;
   focus(it.id, true); return true;
 }
+// A tornado warning takes over: the map stays on the warned area with the latest radar in bold, whatever else comes in,
+// until it runs out or the Weather Service cancels it. With more than one, they take turns every 20 seconds.
+const tornadoes = () => wxList.filter(a => a.event === 'Tornado Warning' && !(a.ends && new Date(a.ends).getTime() <= Date.now()));
+const tornadoKey = a => `${wxKey(a)}|${a.ends || ''}`;
+function tornadoShow() {
+  const list = tornadoes();
+  if (!list.length) return false;
+  if (!pausedAt) pausedAt = Date.now();
+  const at = list.findIndex(a => tornadoKey(a) === tornadoOn);
+  if (at >= 0 && list.length === 1 && showingArea) { schedule(); return true; }     // already on it: stay put
+  const a = list[(at + 1) % list.length];
+  tornadoOn = tornadoKey(a); playing = true;
+  try { if (!showArea(a)) { tornadoOn = ''; return false; } } finally { playing = false; }
+  radarFrame(radarFrames.length - 1);                       // bold
+  areaSecs = list.length > 1 ? 20 : 10; schedule();
+  return true;
+}
 function step() {
   clearTimeout(rotateTimer);
+  if (tornadoShow()) return;
+  if (tornadoOn) { tornadoOn = ''; radarFrame(radarFrames.length - 1); }
   radarStop();
   flashLayer.clearLayers();
   document.querySelectorAll('.rw.focus').forEach(x => x.classList.remove('focus'));
@@ -1588,7 +1642,7 @@ function schedule() {
   const secs = showingArea ? areaSecs : Math.max(Math.ceil(hold), focusId ? (now && now.secs) || cfg.rotate_10_plus || 30 : 15);
   const info = document.getElementById('rotateInfo');
   curSecs = secs;
-  info.textContent = showingArea === 'road' ? `Roads · next in ${secs}s` : showingArea ? `Weather · next in ${secs}s` : `Next in ${secs}s`;
+  info.textContent = tornadoOn ? 'TORNADO WARNING' : showingArea === 'road' ? `Roads · next in ${secs}s` : showingArea === 'public' ? `Alert · next in ${secs}s` : showingArea ? `Weather · next in ${secs}s` : `Next in ${secs}s`;
   nextSwitchAt = Date.now() + secs * 1000;
   rotateTimer = setTimeout(step, secs * 1000);
 }
@@ -1604,7 +1658,7 @@ function apply(snapshot, newFocus) {
   incidents = snapshot.filter(i => i.phase !== 'cleared' || (i.cleared_at || 0) >= cutoff || (i.first_called || 0) >= cutoff)
                       .sort((a, b) => (b.first_called || 0) - (a.first_called || 0));
   // a call that really just came up (not one already on the board that got an update or reopened, and
-  // called within the last 10 minutes): tone, zoom right away, flash red on the board and hold 60 s, once
+  // called within the last 10 minutes): tone, zoom right away, flash red on the board and hold 45 s, once
   const nf = newFocus && incidents.find(i => i.id === newFocus);
   const firstLoad = !apply.loaded; apply.loaded = true;
   const brandNew = nf && !firstLoad && !wasShown(nf.id) && Date.now() / 1000 - (nf.first_called || 0) < 600;
@@ -1613,7 +1667,7 @@ function apply(snapshot, newFocus) {
     toneFor(nf);
     newUntil.set(nf.id, Date.now() + NEW_HOLD * 1000);
     setTimeout(render, NEW_HOLD * 1000 + 50);                    // stop the flash
-    return focus(nf.id, true);
+    if (!tornadoOn) return focus(nf.id, true);                 // during a tornado warning it only goes on the board
   }
   if (firstLoad) { render(); return step(); }                      // the rotation starts with the first list of calls
   if (focusId && !incidents.some(i => i.id === focusId)) {         // the call on screen was taken off the map

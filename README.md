@@ -104,8 +104,9 @@ for Somerset.
   hidden when zoomed all the way out. Without a key, highways near Maryland CHART speed sensors
   are colored instead: green 50+ mph, yellow 30–49 mph, red under 30 mph.
 - **Rotation:** 5 minutes of weather (radar, forecast radar, wind speeds, wind gusts, then every weather alert),
-  then 10 minutes of calls (the 10 latest, then road closures, power outages, work zones and any other active
-  call), over and over. What doesn't fit goes first the next time. New calls and new warnings break in right away.
+  then 10 minutes of calls (public safety alerts, the 10 latest, then road closures, power outages, work zones and any other active
+  call), over and over. What doesn't fit goes first the next time. New calls (for 45 seconds) and
+  new warnings break in right away. A tornado warning holds the screen until it ends or is cancelled.
 - **Forecast radar:** after every radar loop, the next 24 hours of radar expected by the
   NWS HRRR computer model (Iowa Environmental Mesonet, free, no key), one picture an hour at twice the
   speed of the radar loop. Skipped when no rain or snow is expected. A new call or warning ends it early.
