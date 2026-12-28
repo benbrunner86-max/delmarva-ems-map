@@ -1226,6 +1226,22 @@ const TOR_TEST = location.hash === '#tornado-test' && {id:'tor-test', event:'Tor
   headline:'TEST ONLY, not a real warning', ends:new Date(Date.now() + 30 * 60e3).toISOString(),
   track:{at:Date.now() / 1000 - 120, lat:38.755, lon:-76.10, toward:60, mph:30},
   shapes:[{type:'Polygon', coordinates:[[[-76.19,38.72],[-76.13,38.66],[-75.86,38.80],[-75.90,38.93],[-76.05,38.86],[-76.19,38.72]]]}]};
+// The test waits for a click (browsers allow no sound before one), then runs like the real thing: a few seconds of the
+// normal map, the warning comes in with its alarm, takes over the screen and crawl, and is cancelled after 2.5 minutes.
+let torTestOn = false;
+if (TOR_TEST) {
+  const b = document.createElement('button');
+  b.id = 'torTest'; b.type = 'button'; b.textContent = 'Start the tornado warning test (turn your sound on)';
+  b.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5000;padding:22px 30px;border:0;border-radius:12px;background:#ff3b3b;color:#fff;font:700 22px Outfit,sans-serif;cursor:pointer;box-shadow:0 8px 40px #000a';
+  document.body.append(b);
+  const issue = () => {
+    if (!lastCond) return setTimeout(issue, 1000);
+    TOR_TEST.ends = new Date(Date.now() + 30 * 60e3).toISOString(); TOR_TEST.track.at = Date.now() / 1000 - 120;
+    torTestOn = true; applyConditions(lastCond);
+    setTimeout(() => { torTestOn = false; lastCond.alerts = (lastCond.alerts || []).filter(a => a.id !== 'tor-test'); applyConditions(lastCond); }, 150e3);
+  };
+  b.addEventListener('click', () => { b.remove(); setTimeout(issue, 8000); });
+}
 function applyConditions(cond, sample) {
   // watches and advisories issued by county or zone: draw every county they name from our own outlines,
   // so a watch never shows only part of its area (some zone outlines don't load or belong to other states)
@@ -1254,7 +1270,7 @@ function applyConditions(cond, sample) {
   drawRoadwork([...(cond.roadwork || []), ...(bbs.length ? [{id:'baybridge:' + bbs.map(x => x.text).join('|'), bb:true,
     kind: bbs.some(x => x.kind === 'closure') ? 'closure' : 'work', where:'Chesapeake Bay Bridge (US 50/301)',
     detail: bbs.map(x => x.text).join(' · '), county:"Queen Anne's", lat:38.993, lon:-76.372}] : [])]);
-  if (TOR_TEST && !(cond.alerts || []).some(a => a.id === 'tor-test')) {          // ...#tornado-test: a made-up warning on this screen only
+  if (TOR_TEST && torTestOn && !(cond.alerts || []).some(a => a.id === 'tor-test')) {          // ...#tornado-test: a made-up warning on this screen only
     (cond.alerts = cond.alerts || []).push(TOR_TEST); drawAlerts(cond.alerts); drawCrawl(cond, true); }
   wxList = (cond.alerts || []).filter(a => (a.shapes || []).length || (a.rings || []).length);
   warnList = wxList.filter(shownAlways);
