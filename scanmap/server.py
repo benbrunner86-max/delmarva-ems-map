@@ -211,6 +211,10 @@ p.n{{color:#9db3c8;font-size:14px}}</style></head><body>
     async def settings(self, request):
         return web.json_response(self.map_cfg)
 
+    async def flow(self, request):
+        from .conditions import FLOW
+        return web.json_response(FLOW, headers={"Cache-Control": "no-cache"})
+
     async def index(self, request):
         # always check for a newer page: browsers were reusing an old copy
         return web.FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
@@ -229,6 +233,7 @@ p.n{{color:#9db3c8;font-size:14px}}</style></head><body>
         app.router.add_get("/", self.index)
         app.router.add_get("/events", self.events)
         app.router.add_get("/settings", self.settings)
+        app.router.add_get("/flow.json", self.flow)
         app.router.add_get("/history", self.history)
         app.router.add_get("/shorts", lambda r: web.HTTPFound("/shorts/"))
         app.router.add_get("/shorts/", self.shorts_page)
@@ -246,6 +251,7 @@ p.n{{color:#9db3c8;font-size:14px}}</style></head><body>
         app.router.add_get(pre + "/", self.index)
         app.router.add_get(pre + "/events", self.events)
         app.router.add_get(pre + "/settings", self.settings)
+        app.router.add_get(pre + "/flow.json", self.flow)
         app.router.add_get(pre + "/history", self.history)
         app.router.add_get(pre + "/music/list.json", self.music_list)
         app.router.add_get(pre + "/music/{name}", self.public_music)

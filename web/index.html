@@ -706,6 +706,29 @@ const flowLegend = who => (who && who !== 'tt' ? `<div style="font-weight:600">$
 // Reported trouble is red whatever the colors come from: congestion HERE reports, backups Maryland's highway operators report, jams Waze drivers report (passed along by
 // DelDOT, Delaware only), our own sensor slowdowns, and any crash, closure or work zone whose details mention a delay.
 const DELAY = /\b(delays?|back(ed)?[ -]?ups?|backs? up|backed|jam(med)?|congest\w*|stop(ped)?[ -]and[ -]go|stopped traffic|traffic (is )?(stopped|slow\w*|heavy)|stand ?still|heavy traffic|slow[ -]?downs?|slow(ed|ing)?[ -]traffic|slowing|queues?|gridlock)\b/i;
+// US 50 from the Bay Bridge to Ocean City, cut where Maryland's travel-time stretches begin and end (miles along the line)
+const US50 = [[39.0061,-76.4015],[38.9974,-76.3963],[38.9853,-76.3702],[38.9783,-76.3459],[38.9734,-76.3097],[38.9731,-76.3077],[38.9766,-76.266],[38.9731,-76.2487],[38.9644,-76.2001],[38.9801,-76.1584],[38.9488,-76.082],[38.9158,-76.0681],[38.7769,-76.0611],[38.7126,-76.0715],[38.6414,-76.0577],[38.598,-76.0559],[38.5737,-76.0629],[38.5668,-76.0768],[38.5616,-76.075],[38.5477,-76.0351],[38.5494,-75.9656],[38.5234,-75.9309],[38.4904,-75.8284],[38.473,-75.8024],[38.466,-75.7798],[38.4556,-75.726],[38.4452,-75.6964],[38.433,-75.6687],[38.4157,-75.66],[38.4122,-75.6478],[38.3827,-75.627],[38.3671,-75.5992],[38.3618,-75.5401],[38.3775,-75.4828],[38.3862,-75.4168],[38.3827,-75.3509],[38.3636,-75.2918],[38.3809,-75.2223],[38.3931,-75.1442]];
+const US50_AT = {'BAY BRIDGE':3.7, 'MD 404':20, 'MD 322':35, 'MD 16':51.4, 'US 13':79.5, 'MD 90':97.7, 'MD 528':999};
+function us50Part(name) {                    // "US 50 West, US 13 to MD 16 Mt Holly Rd" -> that part of the line
+  const at = String(name).replace(/^[^,]*,/, '').split(/ to /i).map(x => (Object.entries(US50_AT).find(([k]) => new RegExp(`\\b${k}\\b`, 'i').test(x)) || [])[1]);
+  if (at.length !== 2 || at.some(x => x == null)) return null;
+  const [a, b] = at.sort((x, y) => x - y), out = []; let m = 0;
+  for (let k = 0; k < US50.length; k++) {
+    const d = k ? wayTo(US50[k - 1], US50[k]).mi : 0, mix = q => { const f = (q - m) / d; return US50[k - 1].map((v, j) => v + (US50[k][j] - v) * f); };
+    if (k && m < a && m + d > a) out.push(mix(a));
+    if (k && m < b && m + d > b) out.push(mix(b));
+    m += d;
+    if (m >= a && m <= b) out.push(US50[k]);
+  }
+  return out.length > 1 ? out : null;
+}
+// speeds on roads neither state measures, looked up by the server every half hour (see FLOW_SPOTS there); good for 80 minutes, 3 hours overnight
+let flowRoads = {at:0, roads:[]};
+const flowFresh = () => { const h = +new Date().toLocaleString('en-US', {hour:'numeric', hourCycle:'h23', timeZone:'America/New_York'}); return Date.now() / 1000 - flowRoads.at < (h < 9 || h >= 22 ? 10800 : 4800) ? flowRoads.roads : []; };
+async function flowLoad() { try { const r = await fetch('flow.json', {cache:'no-store'}); if (r.ok) { flowRoads = await r.json(); drawTraffic(lastCond?.speeds); } } catch (e) {} }
+let wasClose = false;
+map.on('zoomend', () => { const c = map.getZoom() >= 12; if (c !== wasClose) { wasClose = c; drawTraffic(lastCond?.speeds); } });
+setTimeout(flowLoad, 1500); setInterval(flowLoad, 600e3);
 const NO_DELAY = /\b(no|without|minimal) (major |significant |traffic )?(delays?|back[ -]?ups?|congestion|slow ?downs?)\b/ig;
 const saysDelay = t => DELAY.test(String(t || '').replace(NO_DELAY, ''));
 let wazeJams = [];
@@ -757,9 +780,9 @@ function drawTraffic(speeds) {
   trafficLayer.clearLayers();
   const lg = document.getElementById('flowLegend'), own = !ttFlow || flowDown;
   deLoad();
-  const de = own && deRoads.n && Date.now() - deRoads.at < 1800e3, md = own && (speeds || []).length;
+  const de = own && deRoads.n && Date.now() - deRoads.at < 1800e3, md = own && ((speeds || []).length || ((lastCond || {}).routes || []).length);
   const red = reportedRed();
-  const key = !own ? 'tt' : [md ? 'MD' : '', de ? 'DE' : ''].filter(Boolean).join(' & ');       // the legend says what's really on the map, or nothing
+  const key = !own ? 'tt' : [md ? 'MD' : '', de ? 'DE' : '', flowFresh().some(x => x.line[0][0] < 37.95) ? 'VA' : ''].filter(Boolean).join(', ').replace(/, (?=\w+$)/, ' & ');       // the legend says what's really on the map, or nothing
   if (lg && lg.dataset.k !== key + !!red.length) { lg.dataset.k = key + !!red.length; lg.innerHTML = key || red.length ? flowLegend(key) : ''; }
   if (own) drawOwn(speeds, de);                             // otherwise TomTom already colors every road
   if (red.length) {
@@ -768,6 +791,15 @@ function drawTraffic(speeds) {
   }
 }
 function drawOwn(speeds, de) {
+  // US 50's stretches first, under the exact readings; only from a distance, since that line is too coarse for street level
+  if (map.getZoom() < 12) for (const k of ['green', 'yellow', 'red']) for (const x of (lastCond || {}).routes || []) if (x.level === k) {
+    const p = us50Part(x.name);
+    if (p) L.polyline(p, {pane:'trafficPane', color:TCOL[k], weight:k === 'green' ? 3 : 4.5, opacity:.95, lineCap:'round', interactive:false}).addTo(trafficLayer);
+  }
+  for (const x of flowFresh()) {
+    L.polyline(x.line, {pane:'trafficPane', color:'#07111d', weight:7, opacity:.7, lineCap:'round', interactive:false}).addTo(trafficLayer);
+    L.polyline(x.line, {pane:'trafficPane', color:TCOL[x.level], weight:x.level === 'green' ? 3.5 : 5, opacity:.95, lineCap:'round', interactive:false}).addTo(trafficLayer);
+  }
   if (de) {           // both directions of a road lie almost on top of each other: the slower one is drawn last, on top
     L.polyline([...deRoads.green, ...deRoads.yellow, ...deRoads.red], {pane:'trafficPane', color:'#07111d', weight:6, opacity:.7, lineCap:'round', interactive:false}).addTo(trafficLayer);
     for (const k of ['green', 'yellow', 'red']) if (deRoads[k].length)
@@ -1736,6 +1768,8 @@ function countyTraffic(c) {                // what's known about traffic in one 
   const here = (la, lo) => la != null && inAlert({rings:c.r}, la, lo);
   const read = [...(Date.now() - deRoads.at < 1800e3 ? deRoads.all : []).filter(x => here(x.la, x.lo)).map(x => ({...x, name:deName(x.name)})),
                 ...((lastCond || {}).speeds || []).filter(s => here(s.lat, s.lon)).map(s => ({level:s.level, name:mdName(s.desc), mph:s.mph}))];
+  for (const x of flowFresh()) if (x.line.some(p => here(...p))) read.push({level:x.level, name:x.name, mph:x.mph, normal:x.normal});
+  for (const x of (lastCond || {}).routes || []) { const p = us50Part(x.name); if (p && p.some(q => here(...q))) read.push({level:x.level, name:mdName(x.name), mph:x.mph}); }
   const slow = l => read.filter(x => x.level === l).sort((a, b) => (a.mph / (a.normal || 60)) - (b.mph / (b.normal || 60)));
   const said = new Set(), told = [];
   const near = (la, lo, what) => { if (!here(la, lo)) return; const t = `${what} ${nearTown([la, lo])}`; if (!said.has(t)) { said.add(t); told.push(t); } };
@@ -2127,6 +2161,10 @@ function apply(snapshot, newFocus) {
   const firstLoad = !apply.loaded; apply.loaded = true;
   const brandNew = nf && !firstLoad && !wasShown(nf.id) && Date.now() / 1000 - (nf.first_called || 0) < 600;
   incidents.forEach(i => everShown.add(i.id));
+  // a call that turns out to be a crash (or a fire) after it first came up sounds then; ones already here when the page opened don't
+  const alarm = i => i.phase !== 'cleared' && (i.category === 'fire' || soundsCrash(i));
+  if (firstLoad) incidents.filter(alarm).forEach(i => toned.add(i.id));
+  else if (!brandNew) incidents.filter(alarm).some(i => toneFor(i));
   if (brandNew) {
     toneFor(nf);
     newUntil.set(nf.id, Date.now() + NEW_HOLD * 1000);
@@ -2200,23 +2238,27 @@ const STREAM_VIEW = location.pathname.includes('/public/');
 // "possible crash" slowdowns, and not for calls restored after a reconnect.
 const toned = new Set();
 let toneCtx = null;
+// a crash by whatever name it's called in, whichever way the call was filed; not a sensor slowdown or a "possible crash"
+const CRASH_WORDS = /\b(mvcs?|mvas?|accidents?|crash(es)?|collisions?|rollover)\b/i;
+const soundsCrash = i => i.source !== 'Speeds' && !/slowdown|possible (crash|accident|collision)/i.test(i.nature || '') && (i.category === 'crash' || CRASH_WORDS.test(`${i.nature || ''} ${i.label || ''}`));
+const soundOn = () => STREAM_VIEW || music.on || !!navigator.userActivation?.hasBeenActive;      // your own page: after the first click
 function toneFor(i) {
-  if (!i || toned.has(i.id)) return;
+  if (!i || toned.has(i.id)) return false;
+  const isFire = i.category === 'fire', isCrash = !isFire && soundsCrash(i);
+  if (!isFire && !isCrash) return false;                                 // not marked: it may turn out to be a crash later
   toned.add(i.id);
-  const isFire = i.category === 'fire';
-  const isCrash = i.category === 'crash' && !/slowdown|possible crash/i.test(i.nature || '');
-  if (!isFire && !isCrash) return;
-  if (Date.now() / 1000 - (i.first_called || 0) > 15 * 60) return;      // old call, not a new alarm
-  if (!STREAM_VIEW && !music.on) return;                                 // regular page: only with sound on
+  if (Date.now() / 1000 - (i.first_called || 0) > 15 * 60) return false; // old call, not a new alarm
+  if (!soundOn()) return false;
   // fire: high-then-low EMS page tone (794 Hz, then 346 Hz); crash: same tones, shorter
   const [a, b] = isFire ? [[794.0, 1.1], [346.0, 3.1]] : [[794.0, 0.6], [346.0, 1.4]];
   playTone(seg => { seg([[a[0], 1]], 0, a[1]); seg([[b[0], 1]], a[1], b[1]); }, a[1] + b[1]);
+  return true;
 }
 // a newly issued Tornado Warning: four buzzy alarm beats (618 Hz with overtones), each fading out
 // then two beats every 10 seconds for as long as a warning is in effect
 let torToneAt = 0;
 function toneTornado(beats = 4) {
-  if (!STREAM_VIEW && !music.on && !TOR_TEST) return;
+  if (!soundOn() && !TOR_TEST) return;
   torToneAt = Date.now();
   const parts = [[618, 1], [1236, 0.45], [1854, 0.2], [580, 0.25]];
   playTone(seg => { for (let k = 0; k < beats; k++) seg(parts, k * 2.25, 1.55, 0.75); }, (beats - 1) * 2.25 + 1.55);

@@ -387,6 +387,33 @@ def level_for(mph: float, past: list) -> str:
     return "red" if mph < normal * .75 else "yellow" if mph < normal * .87 else "green"
 
 
+# Spots on main roads where neither state has a public speed reading, looked up with TomTom's Flow Segment Data: 20,000 free
+# lookups a month, on an allowance of its own; past it TomTom refuses, it never bills. 17 spots every 30 minutes by day and
+# every 2.5 hours overnight is about 610 a day; the caps below hold it under the free amount whatever happens.
+FLOW_SPOTS = [("US 13 north of Salisbury", 38.41598, -75.56611), ("US 13 Business, Salisbury", 38.38492, -75.58226),
+              ("US 50 Business, Salisbury", 38.367, -75.6), ("US 13 near Fruitland", 38.30477, -75.61335),
+              ("MD 12 south of Salisbury", 38.32384, -75.55795), ("MD 349 west of Salisbury", 38.36857, -75.65892),
+              ("US 13 near Princess Anne", 38.20443, -75.69886), ("US 13 near Westover", 38.13059, -75.69767),
+              ("MD 413 toward Crisfield", 38.03317, -75.78083), ("US 50 in Cambridge", 38.56582, -76.06509),
+              ("MD 16 near East New Market", 38.59893, -75.92562), ("MD 331 near Hurlock", 38.62223, -75.86074),
+              ("US 13 near Oak Hall", 37.92046, -75.54943), ("US 13 near Onley", 37.70393, -75.70262),
+              ("US 13 near Exmore", 37.54023, -75.82133), ("VA 175 toward Chincoteague", 37.93525, -75.46009),
+              ("US 13 near Cheriton", 37.29579, -75.97099)]
+FLOW_DAY, FLOW_MONTH = 630, 19000
+FLOW = {"at": 0, "roads": []}             # served at flow.json
+
+
+def flow_road(name: str, d: dict) -> dict | None:
+    """One road from a TomTom answer; None when it isn't a live reading."""
+    now, free = d.get("currentSpeed"), d.get("freeFlowSpeed")
+    pts = [[round(p["latitude"], 5), round(p["longitude"], 5)] for p in (d.get("coordinates") or {}).get("coordinate") or []]
+    if not now or not free or (d.get("confidence") or 0) < 0.75 or d.get("roadClosure") or len(pts) < 2:
+        return None
+    step = max(1, -(-len(pts) // 39))
+    return {"name": name, "mph": round(now), "normal": round(free), "line": pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else []),
+            "level": "red" if now < free * .75 else "yellow" if now < free * .87 else "green"}
+
+
 MD_COUNTIES = {n.lower(): n for n in ("Cecil", "Kent", "Queen Anne's", "Talbot", "Caroline", "Dorchester", "Wicomico",
                                       "Somerset", "Worcester")}
 
@@ -409,6 +436,7 @@ class Conditions:
         self.normal_file = Path(os.environ.get("SPEED_NORMAL_FILE", "/var/lib/delmarva/speed_normal.json"))
         self._normal_at = 0.0
         self._snow: dict | None = None
+        self._routes_at = self._flow_next = 0.0
         try:
             self._normal: dict[str, list] = json.loads(self.normal_file.read_text())
         except Exception:
@@ -420,6 +448,7 @@ class Conditions:
                              self._loop(self.alerts, 60), self._loop(self.signs, 60),
                              self._loop(self.ice, 600), self._loop(self.news_alerts, 300),
                              self._loop(self.roadwork, 300), self._loop(self.winds, 600),
+                             self._loop(self.flow_spots, 60), self._loop(self.routes, 180),
                              self._loop(self.cameras, 3600), self._loop(self.tides, 900))
 
     async def tides(self) -> bool:
@@ -522,6 +551,70 @@ class Conditions:
         self.state["jams"] = HereCrashFeed.jams if time.time() - HereCrashFeed.jams_at < 2700 else []
         await self._check_slowdowns(out)
         return True
+
+    async def routes(self) -> bool:
+        """Maryland's travel times on US 50 between the Bay Bridge and Ocean City (MDOT SHA), each with its average speed."""
+        async with httpx.AsyncClient(timeout=20) as c:
+            rows = (await c.get("https://chartexp1.sha.maryland.gov/CHARTExportClientService/getTravelRouteDataJSON.do")).json().get("data") or []
+        out, learn = [], time.time() - self._routes_at >= NORMAL_EVERY - 5
+        for r in rows:
+            name, mph = str(r.get("name") or ""), r.get("speed")
+            if not re.match(r"US 50 (East|West), ", name) or re.search(r"I-\d", name) or not isinstance(mph, (int, float)) or not 0 < mph < 100:
+                continue
+            past = self._normal.setdefault("route:" + name, [])
+            if learn:
+                past.append(round(mph))
+                del past[:-NORMAL_KEEP]
+            out.append({"name": name, "mph": round(mph), "level": level_for(mph, past)})
+        if learn:
+            self._routes_at = time.time()
+        self.state["routes"] = out
+        return bool(out)
+
+    async def flow_spots(self) -> bool:
+        key = os.environ.get("TOMTOM_API_KEY") or self.cfg.get("tomtom_api_key", "")
+        from zoneinfo import ZoneInfo
+        now, local = time.time(), datetime.now(ZoneInfo("America/New_York"))
+        if not key or now < self._flow_next:
+            return False
+        self._flow_next = now + (1800 if 6 <= local.hour < 22 else 9000)
+        f = self.normal_file.with_name("flow_usage.json")
+        try:
+            u = json.loads(f.read_text())
+        except Exception:
+            u = {}
+        utc = time.gmtime(now)
+        day, month = time.strftime("%Y-%m-%d", utc), time.strftime("%Y-%m", utc)
+        u = {"day": day, "month": month, "today": u.get("today", 0) if u.get("day") == day else 0,
+             "total": u.get("total", 0) if u.get("month") == month else 0}
+        if u["today"] + len(FLOW_SPOTS) > FLOW_DAY or u["total"] + len(FLOW_SPOTS) > FLOW_MONTH:
+            return False
+        u["today"] += len(FLOW_SPOTS); u["total"] += len(FLOW_SPOTS)
+        try:
+            f.write_text(json.dumps(u))                  # counted before asking; if it can't be saved, don't ask
+        except OSError as e:
+            log.warning("road speeds: count not saved, skipped (%s)", e)
+            return False
+        roads = []
+        async with httpx.AsyncClient(timeout=15) as c:
+            for name, la, lo in FLOW_SPOTS:
+                try:
+                    r = await c.get("https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json",
+                                    params={"point": f"{la},{lo}", "unit": "MPH", "key": key})
+                    if r.status_code in (402, 403, 429):
+                        log.warning("road speeds: TomTom answered %s; trying again in 6 hours", r.status_code)
+                        self._flow_next = now + 6 * 3600
+                        break
+                    x = flow_road(name, r.json().get("flowSegmentData") or {})
+                    if x:
+                        roads.append(x)
+                except Exception as e:
+                    log.warning("road speeds: %s: %s", name, type(e).__name__)
+                await asyncio.sleep(0.3)
+        if roads:
+            FLOW.update(at=int(now), roads=roads)
+        log.info("road speeds: %d of %d spots live (%d lookups this month)", len(roads), len(FLOW_SPOTS), u["total"])
+        return False                                      # the page reads flow.json by itself
 
     async def _check_slowdowns(self, readings: list[dict]):
         """A sensor that read 50+ mph for the last 10 minutes and suddenly reads under 25 mph on two
