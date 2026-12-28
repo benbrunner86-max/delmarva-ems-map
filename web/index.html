@@ -685,7 +685,7 @@ function stretch(s, D) {   // points along the road within D meters of the snapp
   return [...walk(-1).reverse(), c, ...walk(1)];
 }
 const flowLegend = who => (who === 'tt' ? '' : `<div style="font-weight:600">${who} highways</div>`) + ['#3ddc84', '#ffd23f', '#ff3b3b'].map((c, k) => `<div><i style="background:${c}"></i>${
-  (who === 'tt' ? ['Traffic moving', 'Slower than normal', 'Heavy traffic'] : ['Traffic moving', 'Slower', 'Very slow'])[k]}</div>`).join('');
+  (who === 'tt' ? ['Traffic moving', 'Slower than normal', 'Backup / traffic jam'] : ['Traffic moving', 'Slower', 'Backup / traffic jam'])[k]}</div>`).join('');
 // Delaware's roads, from DelDOT's public travel-time feed: 600+ stretches, each with its speed now, its normal speed and
 // DelDOT's own 1-to-6 rating (1 and 2 moving, 3 and 4 slower, 5 and up very slow). Read by the page itself, every 3 minutes
 // and only while the sensors are standing in for TomTom. Stretches with no good reading, or one over 30 minutes old, are left out.
