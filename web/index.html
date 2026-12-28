@@ -278,6 +278,7 @@ html.fit169 #temps b{font-size:23px}
 .radarBadge b{color:#7fd4ff}
 #map.wx-show:not(.tor-close) .leaflet-map-pane .pin,#map.wx-show:not(.tor-close) .leaflet-map-pane .shield,#map.wx-show:not(.tor-close) .leaflet-map-pane .rw,#map.wx-show:not(.tor-close) .leaflet-map-pane .pw,#map.wx-show:not(.tor-close) .leaflet-map-pane .rt,
 #map.wx-show .leaflet-traffic-pane{display:none}
+#map.traf-show .leaflet-map-pane .pin{display:none}
 #map .leaflet-alert-pane{transition:opacity .4s}
 #map.wx-show .leaflet-alert-pane{opacity:.22}
 #map.tor-close .leaflet-focus-pane path{fill-opacity:.2 !important;stroke-width:5px}
@@ -495,7 +496,7 @@ function useTomTom(key) {
   drawTraffic(lastCond?.speeds);
 }
 let flowDown = false, flowTriedAt = 0;         // TomTom is refusing: the Maryland and Delaware speeds are on instead
-const FLOW_KEEP = 600e3, FLOW_DAY = location.pathname.includes('/public/') ? 5000 : 800, FLOW_MAX = FLOW_DAY / 8, FLOW_SAVE = 60;
+const FLOW_KEEP = 600e3, FLOW_DAY = location.pathname.includes('/public/') ? 5600 : 500, FLOW_MAX = FLOW_DAY / 8, FLOW_SAVE = 60;
 const flowTiles = new Map();                   // url -> {at, blob address or a promise of one}
 const flowUse = (() => { try { const u = JSON.parse(localStorage.getItem('flowUse')); if (u && u.at <= Date.now() && u.left >= 0) return u; } catch (e) {} return {left:200, at:Date.now()}; })();
 function flowSpend(closeUp) {                  // false: over the allowance for now
@@ -543,8 +544,10 @@ async function flowRetry(key) {
   flowDown = false; if (!tornadoOn) ttFlow.addTo(map); drawTraffic(lastCond?.speeds);
 }
 // on the stream, up close: only where traffic is part of the story
-const flowHere = () => !STREAM_VIEW || showingArea === 'road' || (!showingArea && focusId && incidents.find(i => i.id === focusId)?.category === 'crash');
+const flowHere = () => !STREAM_VIEW || ['road', 'traffic'].includes(showingArea) || (!showingArea && focusId && incidents.find(i => i.id === focusId)?.category === 'crash');
 const FlowLayer = L.GridLayer.extend({
+  // Leaflet's redraw() uses the map's zoom as it is (7.75); there are only images for whole numbers
+  _clampZoom(z) { return L.GridLayer.prototype._clampZoom.call(this, Math.round(z)); },
   createTile(c, done) {
     const img = document.createElement('img'), z = c.z + this.options.zoomOffset, closeUp = c.z > 8;
     img.alt = ''; img.style.visibility = 'hidden';
@@ -728,19 +731,21 @@ async function wazeLoad() {
 setTimeout(wazeLoad, 3000); setInterval(wazeLoad, 180e3);
 // Delaware's roads, from DelDOT's public travel-time feed: 600+ stretches, each with its speed now, its normal speed and
 // DelDOT's own 1-to-6 rating (1 moving, 2 a minor delay, 3 and up a real one). Read by the page itself, every 3 minutes
-// and only while the sensors are standing in for TomTom. Stretches with no good reading, or one over 30 minutes old, are left out.
+// drawn only while it stands in for TomTom, and used for the county traffic cards all the time. Stretches with no good reading, or one over 30 minutes old, are left out.
 const DE_URL = 'https://tmc.deldot.gov/json/traveltime-combined.json';
-let deRoads = {at:0, green:[], yellow:[], red:[], n:0};
+let deRoads = {at:0, green:[], yellow:[], red:[], n:0, all:[]};
 async function deLoad() {
-  if ((ttFlow && !flowDown) || Date.now() - deLoad.at < 170e3) return;
+  if (Date.now() - deLoad.at < 170e3) return;
   deLoad.at = Date.now();
   try {
     const r = await fetch(DE_URL); if (!r.ok) throw 0;
-    const got = {at:Date.now(), green:[], yellow:[], red:[], n:0};
+    const got = {at:Date.now(), green:[], yellow:[], red:[], n:0, all:[]};
     for (const f of (await r.json()).features || []) {
       const p = f.properties || {}, q = (p.travelTime || {}).reliability || {}, g = f.geometry || {};
       if (!(q.level >= 1) || q.error || g.type !== 'LineString' || !(Date.now() - (p.timestamp || {}).ms < 1800e3)) continue;
       got[q.level >= 3 ? 'red' : q.level >= 2 ? 'yellow' : 'green'].push(g.coordinates.map(([lo, la]) => [la, lo])); got.n++;
+      const m = g.coordinates[g.coordinates.length >> 1], tt = p.travelTime;
+      got.all.push({la:m[1], lo:m[0], level:q.level >= 3 ? 'red' : q.level >= 2 ? 'yellow' : 'green', name:p.name || '', mph:tt.current?.speed?.value, normal:tt.base?.speed?.value});
     }
     if (got.n) deRoads = got;
   } catch (e) {}
@@ -751,7 +756,7 @@ setInterval(deLoad, 30e3);
 function drawTraffic(speeds) {
   trafficLayer.clearLayers();
   const lg = document.getElementById('flowLegend'), own = !ttFlow || flowDown;
-  if (own) deLoad();
+  deLoad();
   const de = own && deRoads.n && Date.now() - deRoads.at < 1800e3, md = own && (speeds || []).length;
   const red = reportedRed();
   const key = !own ? 'tt' : [md ? 'MD' : '', de ? 'DE' : ''].filter(Boolean).join(' & ');       // the legend says what's really on the map, or nothing
@@ -1709,6 +1714,65 @@ function showRoad(r) {
   schedule();
   return true;
 }
+// ---------- traffic, county by county ----------
+let nsList = null;
+function countiesNS() {                    // north to south, by the middle of each county
+  if (nsList || typeof COUNTIES === 'undefined') return nsList || [];
+  const mid = c => { const la = c.r.flat().map(p => p[0]); return (Math.max(...la) + Math.min(...la)) / 2; };
+  return nsList = COUNTIES.map(c => ({...c, mid:mid(c)})).sort((a, b) => b.mid - a.mid);
+}
+const DIR_WORD = {NB:'northbound', SB:'southbound', EB:'eastbound', WB:'westbound', NORTH:'northbound', SOUTH:'southbound', EAST:'eastbound', WEST:'westbound'};
+const routes = t => t.replace(/\b(US|DE|MD|VA|NJ|PA)[- ]?(\d+[A-Z]?)\b/g, '$1 $2');
+// "NB US13 from DE20 North to DE18" -> "US 13 northbound, DE 20 North to DE 18"
+function deName(n) {
+  const m = /^([NSEW]B) (.+?) from (.+)$/.exec(routes(String(n).trim()));
+  return m ? `${m[2]} ${DIR_WORD[m[1]]}, ${m[3]}` : routes(String(n));
+}
+// "US 50 West, Prior to Exit 37, QA15.63" -> "US 50 westbound, prior to Exit 37"
+const mdName = n => routes(String(n).replace(/,?\s*\b[A-Z]{2}\s?\d+\.\d+/g, '').replace(/,?\s*\bMM \d+(\.\d+)?/g, '').replace(/\s*\([LR]\)/g, ''))
+  .replace(/^((?:US|MD|I|DE)[- ]\d+) (north|south|east|west)\b/i, (_, a, b) => `${a} ${DIR_WORD[b.toUpperCase()]}`)
+  .replace(/, (Prior|Past|At|West|East|North|South) /, (_, w) => `, ${w.toLowerCase()} `).trim();
+function countyTraffic(c) {                // what's known about traffic in one county
+  const here = (la, lo) => la != null && inAlert({rings:c.r}, la, lo);
+  const read = [...(Date.now() - deRoads.at < 1800e3 ? deRoads.all : []).filter(x => here(x.la, x.lo)).map(x => ({...x, name:deName(x.name)})),
+                ...((lastCond || {}).speeds || []).filter(s => here(s.lat, s.lon)).map(s => ({level:s.level, name:mdName(s.desc), mph:s.mph}))];
+  const slow = l => read.filter(x => x.level === l).sort((a, b) => (a.mph / (a.normal || 60)) - (b.mph / (b.normal || 60)));
+  const said = new Set(), told = [];
+  const near = (la, lo, what) => { if (!here(la, lo)) return; const t = `${what} ${nearTown([la, lo])}`; if (!said.has(t)) { said.add(t); told.push(t); } };
+  for (const [la, lo] of (lastCond || {}).backups || []) near(la, lo, 'Backup');
+  for (const j of (lastCond || {}).jams || []) { const m = j[j.length >> 1]; near(m[0], m[1], 'Congestion'); }
+  for (const w of wazeJams) if (Date.now() - w.at < 2700e3) near(w.la, w.lo, 'Jam reported');
+  const n = k => roadList.filter(x => !x.bb && x.kind === k && here(x.lat, x.lon)).length;
+  const crashes = incidents.filter(i => i.category === 'crash' && i.source !== 'Speeds' && i.phase !== 'cleared' && !oldFeed(i) && here(i.lat, i.lon)).length;
+  const count = [[crashes, 'crash', 'crashes'], [n('closure'), 'road closed', 'roads closed'], [n('flood'), 'flooded road', 'flooded roads'], [n('weather'), 'weather hazard', 'weather hazards'],
+                 [n('work'), 'work zone', 'work zones']].filter(x => x[0]).map(([k, one, many]) => `${k} ${k === 1 ? one : many}`);
+  return {read:read.length, red:slow('red'), yellow:slow('yellow'), told, count};
+}
+function showCounty(c, secs) {
+  if (!c) return false;
+  if (!playing) cut();
+  radarStop(); camHide();
+  showingArea = 'traffic'; areaSecs = secs || EXTRA_SECS;
+  if (ring) { map.removeLayer(ring); ring = null; }
+  map.closePopup(); flashLayer.clearLayers();
+  for (const ringPts of c.r) L.polygon(ringPts, {pane:'focusPane', color:'#fff', weight:2.5, opacity:.95, fill:false, interactive:false}).addTo(flashLayer);
+  const b = L.latLngBounds(c.r.flat()), dock = mapEl.clientWidth > 700;
+  map.flyToBounds(b, dock ? {duration:1.2, paddingTopLeft:[215, 25], paddingBottomRight:[425, 25], maxZoom:10.25} : {duration:1.2, padding:[20, 20], maxZoom:10.25});
+  const t = countyTraffic(c), bad = t.red.length || t.told.length, st = /DE/.test(c.n) || ['New Castle', 'Sussex'].includes(c.n) ? 'Delaware' : ['Accomack', 'Northampton'].includes(c.n) ? 'Virginia' : 'Maryland';
+  const [chip, col] = bad ? ['Slowdowns', '#ff3b3b'] : t.yellow.length ? ['A little slow', '#ffd23f'] : t.read ? ['Traffic moving', '#3ddc84'] : ['No slowdowns reported', '#9fb3c8'];
+  const speed = x => `${x.name}: ${Math.round(x.mph)} mph${x.normal ? `, normally ${Math.round(x.normal)}` : ''}`;
+  const lines = [...new Set([...t.told, ...t.red.map(speed), ...(bad ? [] : t.yellow.map(speed))])], top = lines.slice(0, 3), more = lines.length - top.length;
+  areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:300, className:'areaPop', dock}).setLatLng(b.getCenter())
+    .setContent(`<h3><span class="rwtag" style="background:${col};color:${bad ? '#fff' : '#07111d'}">${chip}</span></h3>
+      <div class="where">${esc(c.n.replace(' (DE)', ''))} County, ${st}</div>
+      ${top.map(x => `<div class="det">${esc(x)}</div>`).join('')}${more > 0 ? `<div class="meta">and ${more} more slow ${more === 1 ? 'spot' : 'spots'}</div>` : ''}
+      ${t.count.length ? `<div class="det"><b>${esc(t.count.join(' · '))}</b></div>` : ''}
+      ${t.read ? '' : '<div class="meta">No live speed readings here</div>'}`);
+  setTimeout(() => showingArea === 'traffic' && openCard(), 900);
+  render();
+  schedule();
+  return true;
+}
 // AMBER, Silver, Blue... alerts have no spot on the map: a card over the whole peninsula (the crawl has the full text)
 const pubKey = a => `${a.kind}|${String(a.text || '').slice(0, 60).toUpperCase()}`;
 const PUB_COLOR = {amber:'#ffbf00', silver:'#d5dde5', blue:'#4da3ff', purple:'#b98cff', yellow:'#ffe14d'};
@@ -1769,8 +1833,9 @@ function showArea(which) {
 }
 
 // ---------- the rotation ----------
-// Two parts, over and over:
+// Three parts, over and over:
 //   weather, 5 minutes: radar, forecast radar, wind speeds, wind gusts, then every weather alert
+//   traffic, 2 minutes: every county once, north to south
 //   calls, 10 minutes: public safety alerts first, then the 10 latest calls, then road closures, power outages, work zones and any other active call
 // Each part goes through its list again until its time is up. Whatever it didn't get to comes first (after the radar
 // and winds, or after the latest calls) the next time, so nothing is left out however long the lists get.
@@ -1778,20 +1843,22 @@ function showArea(which) {
 // a call with only "Medical Emergency" (or no details) and a town gets a short turn; fires, crashes and the rest get the full one
 const PLAIN = /^(medical emergency|incident - no details available|medical|sick person|ems call)$/i, PLAIN_SECS = 12;
 const callSecs = (i, full) => PLAIN.test(i.nature || '') && !i.road && !i.cross_streets && !(i.reports || []).length ? PLAIN_SECS : full;
-const WX_BLOCK = 5 * 60e3, CALL_BLOCK = 10 * 60e3, LATEST = 10, EXTRA_SECS = 10, ACTIVE_SECS = 20, PUBLIC_SECS = 30;
-let block = '', blockEnd = 0, queue = [], leftover = {wx:[], calls:[]}, now = null, playing = false, pausedAt = 0;
+const WX_BLOCK = 5 * 60e3, TRAFFIC_BLOCK = 2 * 60e3, CALL_BLOCK = 10 * 60e3, AFTER = {'':'wx', wx:'traffic', traffic:'calls', calls:'wx'}, LATEST = 10, EXTRA_SECS = 10, ACTIVE_SECS = 20, PUBLIC_SECS = 30;
+let block = '', blockEnd = 0, queue = [], leftover = {wx:[], traffic:[], calls:[]}, now = null, playing = false, pausedAt = 0;
 // road-feed items (CHART, DelDOT, TomTom, HERE, slowdowns) more than 3 hours old stay on the board but drop out of
 // the rotation, even while the agency still lists them (a road closed all day doesn't need a zoom every time)
 const FEED_SRC = new Set(['CHART', 'TomTom', 'HERE', 'Speeds']), FEED_TOUR_HOURS = 3;
 const oldFeed = i => FEED_SRC.has(i.source) && Date.now() / 1000 - (i.first_called || 0) > FEED_TOUR_HOURS * 3600;
 const wxKey = a => a.id || `${a.event}|${(a.counties || []).join()}|${a.where || ''}`;
-const isShow = it => ['radar', 'forecast', 'wind', 'gust', 'public', 'safety', 'latest'].includes(it.k);
+const isShow = it => ['radar', 'forecast', 'wind', 'gust', 'public', 'safety', 'latest', 'county'].includes(it.k);
 function lineUp(which, peek) {            // peek: only looking, leave the left-overs alone
   const same = (a, b) => a.k === b.k && a.id === b.id;
   let head, rest;
   if (which === 'wx') {
     head = [{k:'radar'}, {k:'forecast'}, {k:'wind'}, {k:'gust'}];
     rest = [...warnList, ...minorList].map(a => ({k:'alert', id:wxKey(a)}));
+  } else if (which === 'traffic') {
+    head = countiesNS().map((c, _, all) => ({k:'county', id:c.n, secs:TRAFFIC_BLOCK / 1000 / all.length})); rest = [];
   } else {
     const open = i => i.phase !== 'cleared' && i.phase !== 'under_control';
     const safety = incidents.filter(i => i.category === 'safety' && open(i));
@@ -1813,8 +1880,8 @@ function lineUp(which, peek) {            // peek: only looking, leave the left-
 }
 function nextBlock() {
   if (block) leftover[block] = queue.filter(it => !isShow(it));
-  block = block === 'wx' ? 'calls' : 'wx';
-  blockEnd = Date.now() + (block === 'wx' ? WX_BLOCK : CALL_BLOCK);
+  block = AFTER[block];
+  blockEnd = Date.now() + {wx:WX_BLOCK, traffic:TRAFFIC_BLOCK, calls:CALL_BLOCK}[block];
   queue = lineUp(block);
 }
 function play(it) {                       // false: it's gone, or there's nothing to show
@@ -1825,6 +1892,7 @@ function play(it) {                       // false: it's gone, or there's nothin
   if (it.k === 'alert') return showArea(wxList.find(a => wxKey(a) === it.id));
   if (it.k === 'public') return showPublic(pubList.find(a => pubKey(a) === it.id));
   if (it.k === 'road') return showRoad(roadList.find(r => r.id === it.id));
+  if (it.k === 'county') return showCounty(countiesNS().find(c => c.n === it.id), it.secs);
   if (!incidents.some(i => i.id === it.id)) return false;
   focus(it.id, true); return true;
 }
@@ -1966,9 +2034,9 @@ function step() {
   if (pausedAt) { blockEnd += Date.now() - pausedAt; pausedAt = 0; }
   for (let tries = 0; tries < 500; tries++) {
     const left = blockEnd - Date.now();
-    if (left <= 0) nextBlock();
+    if (left <= 0 && !(block === 'traffic' && queue.length)) nextBlock();       // every county gets its turn, even after a break-in
     else if (!queue.length) {             // through the list: again, unless the time is nearly up
-      if (left > (block === 'wx' ? 60e3 : 15e3)) queue = lineUp(block);
+      if (block !== 'traffic' && left > (block === 'wx' ? 60e3 : 15e3)) queue = lineUp(block);
       if (!queue.length) nextBlock();
     }
     if (!queue.length) continue;          // no calls or roads at all: straight back to the weather
@@ -1981,7 +2049,8 @@ function step() {
 // zoomed in to a call or a road, an alert's shading would tint the whole screen: just its outline then
 // while a weather alert or a public safety alert is up: no call pins, road signs or traffic, and the other alerts fade back
 const outlinesOnly = () => {
-  mapEl.classList.toggle('no-tint', !radarMode && (showingArea === 'road' || (!showingArea && !!focusId)));
+  mapEl.classList.toggle('no-tint', !radarMode && (['road', 'traffic'].includes(showingArea) || (!showingArea && !!focusId)));
+  mapEl.classList.toggle('traf-show', !radarMode && showingArea === 'traffic');
   mapEl.classList.toggle('wx-show', !radarMode && ['warn', 'minor', 'public'].includes(showingArea));
 };
 const runFor = secs => { outlinesOnly(); curSecs = secs; nextSwitchAt = Date.now() + secs * 1000; drawNext(); };
@@ -1991,6 +2060,7 @@ function nameOf(it) {                     // '' when it's gone or has nothing to
              gust:winds.some(w => w.gust != null) ? 'Wind gusts' : ''}[it.k];
   if (x !== undefined) return x;
   if (it.k === 'alert') return (wxList.find(a => wxKey(a) === it.id) || {}).event || '';
+  if (it.k === 'county') return block === 'traffic' ? `${it.id.replace(' (DE)', '')} Co.${/^Kent/.test(it.id) ? (/DE/.test(it.id) ? ', DE' : ', MD') : ''}` : 'Traffic';
   if (it.k === 'public') return (t => t && t[0] + t.slice(1).toLowerCase().replace(/ [a-z]/g, c => c.toUpperCase()))((pubList.find(a => pubKey(a) === it.id) || {}).title || '');
   if (it.k === 'road') return (r => !r ? '' : r.bb ? 'Bay Bridge' : r.kind === 'closure' ? 'Road closures' : r.kind === 'flood' ? 'Flooded roads' : r.kind === 'weather' ? 'Road conditions' : 'Work zones')(roadList.find(r => r.id === it.id));
   const i = incidents.find(i => i.id === it.id);
@@ -2001,7 +2071,7 @@ function nameOf(it) {                     // '' when it's gone or has nothing to
 const isCall = it => it && (it.k === 'latest' || it.k === 'active');
 function nextUp() {
   const end = blockEnd + (pausedAt ? Date.now() - pausedAt : 0) + (pausedAt ? nextSwitchAt - Date.now() : 0);   // a break-in stops the clock
-  const skip = isCall(now), other = () => (lineUp(block === 'wx' ? 'calls' : 'wx', true).map(nameOf).find(Boolean) || 'Radar');
+  const skip = isCall(now), other = () => (lineUp(AFTER[block] || 'wx', true).map(nameOf).find(Boolean) || 'Radar');
   let at = nextSwitchAt, list = queue;
   for (let pass = 0; pass < 4; pass++) {
     for (const it of list) {
@@ -2011,7 +2081,7 @@ function nextUp() {
       if (!(skip && isCall(it))) return {name, at};
       at += (it.secs || EXTRA_SECS) * 1000;
     }
-    if (end - at <= (block === 'wx' ? 60e3 : 15e3)) break;
+    if (block === 'traffic' || end - at <= (block === 'wx' ? 60e3 : 15e3)) break;
     list = lineUp(block, true);
   }
   return {name:other(), at};
