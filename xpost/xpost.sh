@@ -34,7 +34,8 @@ ExecStart=$APP/venv/bin/python -m xpost
 Restart=always
 RestartSec=30
 Nice=5
-MemoryMax=150M
+MemoryHigh=180M
+MemoryMax=230M
 
 [Install]
 WantedBy=multi-user.target

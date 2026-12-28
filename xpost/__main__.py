@@ -212,7 +212,14 @@ class Poster:
                     async for line in r.aiter_lines():
                         if line.startswith("data:"):
                             d = json.loads(line[5:])
-                            self.map.update({k: d[k] for k in ("incidents", "conditions") if d.get(k) is not None})
+                            if d.get("incidents") is not None:
+                                self.map["incidents"] = d["incidents"]
+                            if d.get("conditions") is not None:      # only what the posts use: the map shapes are large
+                                c_ = d["conditions"]
+                                self.map["conditions"] = {"public_alerts": c_.get("public_alerts") or [], "roadwork": c_.get("roadwork") or [],
+                                                          "alerts": [{k: v for k, v in a.items() if k not in ("shapes", "rings", "track")}
+                                                                     for a in c_.get("alerts") or []]}
+                            del d
             except Exception as e:
                 log.warning("The map's feed dropped (%s); trying again", type(e).__name__)
             await asyncio.sleep(10)
