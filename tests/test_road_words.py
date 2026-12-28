@@ -9,6 +9,10 @@ def test_places():
     assert w("US 301 NORTH/SOUTH BETWEEN GALENA RD AND RIVER RD") == "US 301 North/south between Galena Rd and River Rd".replace("North/south", "North/South")
 
 
+def test_route_without_a_space():
+    assert w("US 301 SOUTH AT MD290") == "US 301 South at MD 290"
+
+
 def test_sentences():
     assert w("SEEK ALTERNATE ROUTE. UNTIL FRI, JAN 8, 2027.", True) == "Seek alternate route. Until Fri, Jan 8, 2027."
     assert w("LEFT TURN LANE CLOSED ON US-13 UNTIL MAY 4", True) == "Left turn lane closed on US-13 until May 4"

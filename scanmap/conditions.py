@@ -107,6 +107,8 @@ def road_words(text: str, sentence: bool = False) -> str:
         prev = next((x for x in reversed(words[:k]) if x.strip()), "").strip(".,;:()").lower()
         if re.fullmatch(r"(us|md|de|va|sr|i)(-\d+\w*)?(/((us|md|de|va|sr|i)-?)?\d+)*", low) and (("-" in low) or nxt[:1].isdigit()):
             new = core.upper()
+        elif re.fullmatch(r"(us|md|de|va|sr)\d+", low):                 # "MD290"
+            new = low[:2].upper() + " " + low[2:]
         elif low in ("nb", "sb", "eb", "wb") or (len(low) == 1 and low.isalpha() and low != "a"):
             new = core.upper()
         elif low in _DATES or (low == "may" and re.match(r"\d", nxt)):
