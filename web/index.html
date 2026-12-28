@@ -271,7 +271,8 @@ html.fit169 #temps b{font-size:23px}
 .legend i.radar{width:40px;height:7px;background:linear-gradient(90deg,#04e9e7,#019ff4,#02fd02,#01c501,#fdf802,#fd9500,#fd0000,#bc0000,#f800fd)}
 .radarBadge{display:none;background:#0b1726ee;border:1px solid var(--line);border-radius:8px;padding:6px 12px;color:var(--ink);font:600 15px Outfit,sans-serif}
 .radarBadge b{color:#7fd4ff}
-#map.radar-show .radarBadge{display:block}
+#map.radar-show .radarBadge,#map.tor-show .radarBadge{display:block}
+#map .leaflet-namesPane-pane,#map .leaflet-names-pane{filter:brightness(2.4) drop-shadow(0 0 1px #000) drop-shadow(0 0 2px #000)}
 #map.fc-show .radarBadge{background:#3b1a5cf2;border:2px solid #d9a6ff;padding:8px 14px;font-size:20px}
 #map.fc-show .radarBadge i{font-style:normal;background:#d9a6ff;color:#1d0a30;border-radius:5px;padding:1px 8px;margin-right:4px;letter-spacing:.04em}
 #map.fc-show .radarBadge b{color:#fff}
@@ -481,6 +482,8 @@ map.getPane('radarPane').style.pointerEvents = 'none';
 map.createPane('alertPane').style.zIndex = 410;
 map.createPane('trafficPane').style.zIndex = 420;
 map.createPane('labelPane').style.zIndex = 450;
+map.createPane('namesPane').style.zIndex = 440;         // street names over the radar, for tornado warnings
+map.getPane('namesPane').style.pointerEvents = 'none';
 
 // ---------- route shields ----------
 // Every numbered route gets its road sign: Interstate (blue and red shield), US route (white shield),
@@ -809,7 +812,7 @@ function radarLayersOn() {                // the whole loop during the show, onl
 }
 function radarFrame(i) {
   radarIdx = i;
-  const op = radarMode || tornadoOn ? RADAR_BOLD : RADAR_FAINT;
+  const op = tornadoOn && mapEl.classList.contains('tor-close') ? .55 : radarMode || tornadoOn ? RADAR_BOLD : RADAR_FAINT;
   radarFrames.forEach((f, k) => f.layer.setOpacity(k === i ? op : 0));
   const t = radarFrames[i] && new Date(radarFrames[i].t);
   if (t) document.getElementById('radarBadge').innerHTML = `Radar <b>${esc(t.toLocaleTimeString('en-US',
@@ -1054,7 +1057,7 @@ function drawCrawl(cond, sample) {
   const shortWhere = w => { const parts = String(w || 'Bay waters').split(';').map(x => x.trim()).filter(Boolean);
     return parts[0] + (parts.length > 1 ? ` and ${parts.length - 1} more area${parts.length > 2 ? 's' : ''}` : ''); };
   const CRAWL_SKIP = new Set(['Small Craft Advisory']);          // map only, never in the crawl
-  const wx = (cond.alerts || []).filter(a => !CRAWL_SKIP.has(a.event) && (shownAlways(a) || everyday(a) || minorWindow())).sort((x, y) => ({warning:0, watch:1, advisory:2}[x.kind] - {warning:0, watch:1, advisory:2}[y.kind]));
+  const wx = (cond.alerts || []).filter(a => !CRAWL_SKIP.has(a.event) && (shownAlways(a) || everyday(a) || minorWindow())).sort((x, y) => (y.event === 'Tornado Warning') - (x.event === 'Tornado Warning') || ({warning:0, watch:1, advisory:2}[x.kind] - {warning:0, watch:1, advisory:2}[y.kind]));
   const wxItem = a => { const c = wxColor(a);
     if (a.kind === 'advisory') return `<span><b class="w" style="background:transparent;color:${c};border:1.5px dotted ${c}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.note ? ' (' + esc(a.note) + ')' : ''}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`;
     return `<span><b class="w" style="background:${c};color:${inkOn(c)}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.note ? ' (' + esc(a.note) + ')' : ''}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`; };
@@ -1206,6 +1209,10 @@ function skyTick() { drawMoon(); drawSun(); }
 skyTick(); document.getElementById('sky').hidden = false;
 drawTide(); setInterval(skyTick, 60e3); setInterval(drawTide, 8e3);
 
+const TOR_TEST = location.hash === '#tornado-test' && {id:'tor-test', event:'Tornado Warning', kind:'warning', counties:['TEST ONLY, Talbot'], where:'', marine:false,
+  headline:'TEST ONLY, not a real warning', ends:new Date(Date.now() + 30 * 60e3).toISOString(),
+  track:{at:Date.now() / 1000 - 120, lat:38.755, lon:-76.10, toward:60, mph:30},
+  shapes:[{type:'Polygon', coordinates:[[[-76.19,38.72],[-76.13,38.66],[-75.86,38.80],[-75.90,38.93],[-76.05,38.86],[-76.19,38.72]]]}]};
 function applyConditions(cond, sample) {
   // watches and advisories issued by county or zone: draw every county they name from our own outlines,
   // so a watch never shows only part of its area (some zone outlines don't load or belong to other states)
@@ -1234,6 +1241,8 @@ function applyConditions(cond, sample) {
   drawRoadwork([...(cond.roadwork || []), ...(bbs.length ? [{id:'baybridge:' + bbs.map(x => x.text).join('|'), bb:true,
     kind: bbs.some(x => x.kind === 'closure') ? 'closure' : 'work', where:'Chesapeake Bay Bridge (US 50/301)',
     detail: bbs.map(x => x.text).join(' · '), county:"Queen Anne's", lat:38.993, lon:-76.372}] : [])]);
+  if (TOR_TEST && !(cond.alerts || []).some(a => a.id === 'tor-test')) {          // ...#tornado-test: a made-up warning on this screen only
+    (cond.alerts = cond.alerts || []).push(TOR_TEST); drawAlerts(cond.alerts); drawCrawl(cond, true); }
   wxList = (cond.alerts || []).filter(a => (a.shapes || []).length || (a.rings || []).length);
   warnList = wxList.filter(shownAlways);
   minorList = wxList.filter(a => !shownAlways(a));
@@ -1242,7 +1251,7 @@ function applyConditions(cond, sample) {
   if (condLoads++ && warnList.some(a => a.id && !seenWarn.has(a.id) && a.event === 'Tornado Warning')) toneTornado();
   warnList.forEach(a => a.id && seenWarn.add(a.id));
   // a tornado warning takes the screen over, and gives it back the moment it has ended or been cancelled
-  if (tornadoes().length ? !tornadoOn || !tornadoes().some(a => tornadoKey(a) === tornadoOn) : tornadoOn) { if (tornadoes().length) cut(); step(); return; }
+  if (tornadoes().map(tornadoKey).join('~') !== tornadoOn) { if (tornadoes().length) cut(); step(); return; }
   // a new AMBER, Silver, Blue... alert pops up right away too, like a new call
   pubList = cond.public_alerts || [];
   const freshPub = pubList.find(a => !seenPub.has(pubKey(a)));
@@ -1518,7 +1527,7 @@ function showArea(which) {
   }
   if (ring) { map.removeLayer(ring); ring = null; }
   map.closePopup();
-  map.flyToBounds(b, {duration:1.4, padding:[40, 40], paddingTopLeft:[40, 150], maxZoom:11});
+  map.flyToBounds(b, {duration:1.4, padding:[40, 40], paddingTopLeft:[40, 150], maxZoom:tor ? 13 : 11});
   const kind = {warning:'Warning', watch:'Watch', advisory:a.event === 'Air Quality Alert' ? 'Alert' : 'Advisory'}[a.kind] || '';
   areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:280, className:'areaPop'}).setLatLng(tor ? [b.getNorth(), b.getCenter().lng] : b.getCenter())
     .setContent(`<h3><span class="wxchip" style="background:${wxColor(a)};color:${inkOn(wxColor(a))}">${esc(a.event)}</span></h3>
@@ -1590,26 +1599,90 @@ function play(it) {                       // false: it's gone, or there's nothin
   focus(it.id, true); return true;
 }
 // A tornado warning takes over: the map stays on the warned area with the latest radar in bold, whatever else comes in,
-// until it runs out or the Weather Service cancels it. With more than one, they take turns every 20 seconds.
+// until it runs out or the Weather Service cancels it. With more than one, they take turns.
 const tornadoes = () => wxList.filter(a => a.event === 'Tornado Warning' && !(a.ends && new Date(a.ends).getTime() <= Date.now()));
 const tornadoKey = a => `${wxKey(a)}|${a.ends || ''}`;
+// Each warning is shown as a set of views: the whole warned area, then street level (names and radar) where the storm is
+// estimated to be now and in 10 and 20 minutes, worked out from the position, direction and speed in the warning. With
+// no usable track, street level goes to towns inside the warned area instead.
+const TOR_ZOOM = 14, nameLayer = L.tileLayer('', {...tileOpts, attribution:'', opacity:1, pane:'namesPane', minZoom:12}), torMark = L.layerGroup().addTo(map);
+let torShots = [], torTown = 0;
+const alertPolys = a => [...(a.shapes || []).flatMap(g => g.type === 'Polygon' ? [g.coordinates[0]] : g.type === 'MultiPolygon' ? g.coordinates.map(c => c[0]) : [])
+  .map(pts => pts.map(([lo, la]) => [la, lo])), ...(a.rings || [])];
+function inAlert(a, la, lo) {
+  return alertPolys(a).some(p => { let on = false;
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++)
+      if ((p[i][0] > la) !== (p[j][0] > la) && lo < (p[j][1] - p[i][1]) * (la - p[i][0]) / (p[j][0] - p[i][0]) + p[i][1]) on = !on;
+    return on; });
+}
+function stormAt(t, when) {               // the track carried forward in a straight line
+  const mi = t.mph * (when / 1000 - t.at) / 3600, d = t.toward * Math.PI / 180;
+  return [t.lat + mi * Math.cos(d) / 69.05, t.lon + mi * Math.sin(d) / (69.17 * Math.cos(t.lat * Math.PI / 180))];
+}
+function tornadoShots(a) {
+  const out = [{a, secs:12}], t = a.track, now_ = Date.now();
+  if (t && now_ / 1000 - t.at < 5400) for (const min of [0, 10, 20]) {
+    const p = stormAt(t, now_ + min * 60e3);
+    if (inAlert(a, ...p) && (min === 0 || t.mph >= 5) && !(a.ends && new Date(a.ends).getTime() < now_ + min * 60e3))
+      out.push({a, p, secs:min ? 12 : 20, storm:true, min});
+  }
+  if (out.length === 1) {
+    const towns = (typeof LABELS !== 'undefined' ? LABELS.towns : []).filter(x => inAlert(a, x[1], x[2])).sort((x, y) => y[3] - x[3]);
+    for (let k = 0; k < Math.min(3, towns.length); k++) { const x = towns[torTown++ % towns.length]; out.push({a, p:[x[1], x[2]], secs:15, town:x[0]}); }
+  }
+  return out;
+}
+function tornadoClose(sh) {
+  const {a, p} = sh, t = a.track;
+  showingArea = 'warn'; areaSecs = sh.secs;
+  if (ring) { map.removeLayer(ring); ring = null; }
+  map.closePopup();
+  map.flyTo(p, TOR_ZOOM, {duration:1.6});
+  const c = wxColor(a);
+  if (sh.storm) L.circle(p, {radius:1200, color:'#fff', weight:3, dashArray:'8 7', fill:false, interactive:false, pane:'alertPane'}).addTo(torMark);
+  const clock = new Date(Date.now() + (sh.min || 0) * 60e3).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York'});
+  const dir = t && ['north','northeast','east','southeast','south','southwest','west','northwest'][Math.round(t.toward / 45) % 8];
+  areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:320, className:'areaPop', offset:[0, -120]}).setLatLng(p)
+    .setContent(`<h3><span class="wxchip" style="background:${c};color:${inkOn(c)}">${esc(a.event)}</span></h3>
+      <div class="where">${a.id === 'tor-test' ? 'TEST ONLY · ' : ''}${sh.town ? esc(sh.town) : sh.min ? `Estimated storm position, ${esc(clock)}` : 'Estimated storm position now'}</div>
+      <div class="meta">${sh.storm ? `Moving ${dir} at ${Math.round(t.mph)} mph · ` : ''}${a.ends ? `Until ${esc(fmtEnd(a.ends))}` : ''}</div>`);
+  setTimeout(() => showingArea === 'warn' && tornadoOn && areaPopup.openOn(map), 1700);
+  render();
+  schedule();
+}
 function tornadoShow() {
-  const list = tornadoes();
+  const list = tornadoes(), sig = list.map(tornadoKey).join('~');
   if (!list.length) return false;
   if (!pausedAt) pausedAt = Date.now();
-  const at = list.findIndex(a => tornadoKey(a) === tornadoOn);
-  if (at >= 0 && list.length === 1 && showingArea) { schedule(); return true; }     // already on it: stay put
-  const a = list[(at + 1) % list.length];
-  tornadoOn = tornadoKey(a); playing = true;
-  try { if (!showArea(a)) { tornadoOn = ''; return false; } } finally { playing = false; }
+  if (sig !== tornadoOn) {                 // a new or updated warning goes first
+    const old = tornadoOn.split('~');
+    torShots = list.sort((x, y) => old.includes(tornadoKey(x)) - old.includes(tornadoKey(y))).flatMap(tornadoShots);
+    if (!tornadoOn && ttFlow) map.removeLayer(ttFlow);           // radar and street names, not traffic colors
+    if (cfg.carto_api_key) { nameLayer.setUrl(cartoUrl('dark_only_labels', cfg.carto_api_key)); nameLayer.addTo(map); }
+    mapEl.classList.add('tor-show');
+  } else if (!torShots.length) torShots = list.flatMap(tornadoShots);
+  tornadoOn = sig; torMark.clearLayers();
+  const sh = torShots.shift(); playing = true;
+  try {
+    if (sh.p) tornadoClose(sh);
+    else if (!showArea(sh.a)) return tornadoOff();
+    else { areaSecs = sh.secs; schedule(); }
+  } finally { playing = false; }
+  mapEl.classList.toggle('tor-close', !!sh.p);
   radarFrame(radarFrames.length - 1);                       // bold
-  areaSecs = list.length > 1 ? 20 : 10; schedule();
   return true;
+}
+function tornadoOff() {
+  tornadoOn = ''; torShots = []; torMark.clearLayers();
+  map.removeLayer(nameLayer); mapEl.classList.remove('tor-show', 'tor-close');
+  if (ttFlow) ttFlow.addTo(map);
+  radarFrame(radarFrames.length - 1);
+  return false;
 }
 function step() {
   clearTimeout(rotateTimer);
   if (tornadoShow()) return;
-  if (tornadoOn) { tornadoOn = ''; radarFrame(radarFrames.length - 1); }
+  if (tornadoOn) tornadoOff();
   radarStop();
   flashLayer.clearLayers();
   document.querySelectorAll('.rw.focus').forEach(x => x.classList.remove('focus'));

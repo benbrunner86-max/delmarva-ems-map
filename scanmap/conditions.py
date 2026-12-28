@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
+from datetime import datetime
 
 import httpx
 
@@ -84,6 +86,23 @@ def surge_note(text: str) -> str:
         return ""
     a, b = n.get(m.group(1), m.group(1)), n.get(m.group(2), m.group(2))
     return f"{a + ' to ' + b if b else a} {'foot' if not b and a in ('1', '1/2') else 'feet'} of water above ground"
+
+
+def storm_track(params: dict) -> dict | None:
+    """Where the storm was, which way it's heading and how fast, from the warning itself:
+    '2026-12-27T05:15:00-00:00...storm...264DEG...30KT...38.33,-75.62' (264 is where it comes FROM)."""
+    for v in params.get("eventMotionDescription") or []:
+        m = re.match(r"\s*(\S+?)\.\.\.\w+\.\.\.(\d+)DEG\.\.\.(\d+)KT\.\.\.(.+)", str(v))
+        pts = [(float(a), float(b)) for a, b in re.findall(r"(-?\d+\.\d+),\s*(-?\d+\.\d+)", m.group(4))] if m else []
+        if not pts:
+            continue
+        try:
+            at = datetime.fromisoformat(m.group(1).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            continue
+        return {"at": at, "toward": (int(m.group(2)) + 180) % 360, "mph": round(int(m.group(3)) * 1.15078),
+                "lat": round(sum(p[0] for p in pts) / len(pts), 4), "lon": round(sum(p[1] for p in pts) / len(pts), 4)}
+    return None
 
 
 def air_note(text: str) -> str:
@@ -665,6 +684,8 @@ class Conditions:
                             "marine": is_marine, "where": where, "zones": (not is_marine) and zone_based,
                             "headline": p.get("headline", ""), "ends": p.get("ends") or p.get("expires"),
                             "shapes": shapes})
+                if event == "Tornado Warning":
+                    out[-1]["track"] = storm_track(p.get("parameters") or {})
         # advisories first, then watches, then warnings, so the most serious draw on top
         out.sort(key=lambda a: ({"advisory": 0, "watch": 1, "warning": 2}[a["kind"]], a["event"]))
         self.state["alerts"] = out

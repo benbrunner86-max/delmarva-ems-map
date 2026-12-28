@@ -107,6 +107,8 @@ for Somerset.
   then 10 minutes of calls (public safety alerts, the 10 latest, then road closures, power outages, work zones and any other active
   call), over and over. What doesn't fit goes first the next time. New calls (for 45 seconds) and
   new warnings break in right away. A tornado warning holds the screen until it ends or is cancelled.
+  It moves between the whole warned area and street level (radar and street names) along the storm's estimated path;
+  add `#tornado-test` to the map's address to see a made-up one on your own screen.
 - **Forecast radar:** after every radar loop, the next 24 hours of radar expected by the
   NWS HRRR computer model (Iowa Environmental Mesonet, free, no key), one picture an hour at twice the
   speed of the radar loop. Skipped when no rain or snow is expected. A new call or warning ends it early.
