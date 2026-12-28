@@ -165,6 +165,7 @@ html.fit169 #cam p{font-size:15px}
 .leaflet-popup-content .where{color:var(--sky);font-weight:600}
 .leaflet-popup-content .also{margin-top:6px;padding-top:5px;border-top:1px solid var(--line);font-size:11.5px}
 .leaflet-popup-content .also b{display:block;color:var(--dim);font-weight:600;font-size:11px;margin-bottom:1px}
+.leaflet-popup.areaPop .det{display:block;-webkit-line-clamp:unset;overflow:visible}   /* the whole text; the card is fitted to the screen */
 .leaflet-popup-content .also p{margin:2px 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .leaflet-popup-content .also a{color:var(--sky)}
 .leaflet-popup-content .also em{font-style:normal;color:var(--dim)}
@@ -1464,6 +1465,36 @@ let wxList = [], warnList = [], minorList = [], showingArea = false, areaPopup =
     seenWarn = new Set(), minorUntil = 0, lastCond = null, pubList = [], seenPub = new Set();
 const minorWindow = () => Date.now() < minorUntil;
 const flashLayer = L.layerGroup().addTo(map);
+// The cards for alerts, roads and tornado warnings always show in full: clear of the legend, the moon, the notice in the
+// corner and the edges of the map. A card that's too tall gets wider first, then shrinks until all of it fits.
+function openCard() { areaPopup.openOn(map); areaPopup.base = {off:L.point(areaPopup.options.offset), max:areaPopup.options.maxWidth}; fitCard(); }
+function fitCard() {
+  const p = areaPopup, el = p && p.base && p.isOpen() && p.getElement();
+  if (!el) return;
+  const wrap = el.querySelector('.leaflet-popup-content-wrapper'), tip = el.querySelector('.leaflet-popup-tip-container');
+  const m = mapEl.getBoundingClientRect(), at = q => { const e = mapEl.querySelector(q), b = e && e.getBoundingClientRect(); return b && b.width ? b : null; };
+  const box = {l:10, t:10, r:m.width - 10, b:m.height - 10};
+  if (m.width > 700) {                      // on a phone there's no room beside them
+    for (const q of ['.legend', '.moon']) { const b = at(q); if (b) box.l = Math.max(box.l, b.right - m.left + 10); }
+    const d = at('.disclaimer'), g = at('.radarBadge');
+    if (d) box.b = Math.min(box.b, d.top - m.top - 10);
+    if (g) box.t = Math.max(box.t, g.bottom - m.top + 8);
+  }
+  const W = box.r - box.l, H = box.b - box.t;
+  const set = (max, off) => { p.options.maxWidth = max; p.options.offset = off; p.update(); };
+  wrap.style.transform = ''; wrap.style.transformOrigin = '50% 100%'; tip.style.visibility = '';
+  set(p.base.max, p.base.off);
+  for (let w = p.base.max; wrap.offsetHeight > H * .7 && w < 560 && w + 80 < W; ) { w += 80; set(w, p.base.off); }
+  const k = Math.min(1, W / wrap.offsetWidth, H / wrap.offsetHeight);
+  if (k < 1) wrap.style.transform = `scale(${k.toFixed(3)})`;
+  const r = wrap.getBoundingClientRect(), x0 = r.left - m.left, y0 = r.top - m.top;
+  const dx = Math.max(box.l - x0, 0) + Math.min(box.r - (x0 + r.width), 0), dy = Math.max(box.t - y0, 0) + Math.min(box.b - (y0 + r.height), 0);
+  if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+    set(p.options.maxWidth, p.base.off.add([dx, dy]));
+    tip.style.visibility = 'hidden';                       // it no longer points at the exact spot
+  }
+}
+map.on('moveend resize', fitCard);
 function showRoad(r) {
   if (!r) return false;
   if (!playing) cut();
@@ -1479,7 +1510,7 @@ function showRoad(r) {
     .setContent(`<h3><span class="rwtag" style="background:${closed ? '#c40000' : '#ff8c1a'};color:${closed ? '#fff' : '#1a0d00'}">${r.bb ? 'Bay Bridge' : closed ? 'Road closed' : 'Work zone'}</span></h3>
       <div class="where">${esc(r.where)}${r.county ? ` · ${esc(r.county.replace(' (DE)', ''))} County` : ''}</div>
       ${r.detail ? `<div class="det">${esc(r.detail)}</div>` : ''}`);
-  setTimeout(() => showingArea === 'road' && areaPopup.openOn(map), 900);
+  setTimeout(() => showingArea === 'road' && openCard(), 900);
   render();
   schedule();
   return true;
@@ -1501,7 +1532,7 @@ function showPublic(a, secs) {
   areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:420, className:'areaPop'}).setLatLng([37.95, -75.64])
     .setContent(`<h3><span class="wxchip" style="background:${c};color:${inkOn(c)}">${esc(a.title)}</span></h3><div class="det" style="display:block;-webkit-line-clamp:unset;max-height:none">${esc(text)}</div>
       ${a.ends ? `<div class="meta">In effect until ${esc(fmtEnd(a.ends))}</div>` : ''}`);
-  setTimeout(() => showingArea === 'public' && areaPopup.openOn(map), 1500);
+  setTimeout(() => showingArea === 'public' && openCard(), 1500);
   render();
   schedule();
   return true;
@@ -1535,7 +1566,7 @@ function showArea(which) {
       ${a.ends ? `<div class="meta">${kind} in effect until ${esc(fmtEnd(a.ends))}</div>` : ''}
       ${a.note ? `<div class="det"><b>${esc(a.note[0].toUpperCase() + a.note.slice(1))}</b></div>` : ''}
       ${a.headline ? `<div class="det">${esc(a.headline)}</div>` : ''}`);
-  setTimeout(() => showingArea && areaPopup.openOn(map), 900);
+  setTimeout(() => showingArea && openCard(), 900);
   render();
   schedule();
   return true;
@@ -1646,7 +1677,7 @@ function tornadoClose(sh) {
     .setContent(`<h3><span class="wxchip" style="background:${c};color:${inkOn(c)}">${esc(a.event)}</span></h3>
       <div class="where">${a.id === 'tor-test' ? 'TEST ONLY · ' : ''}${sh.town ? esc(sh.town) : sh.min ? `Estimated storm position, ${esc(clock)}` : 'Estimated storm position now'}</div>
       <div class="meta">${sh.storm ? `Moving ${dir} at ${Math.round(t.mph)} mph · ` : ''}${a.ends ? `Until ${esc(fmtEnd(a.ends))}` : ''}</div>`);
-  setTimeout(() => showingArea === 'warn' && tornadoOn && areaPopup.openOn(map), 1700);
+  setTimeout(() => showingArea === 'warn' && tornadoOn && openCard(), 1700);
   render();
   schedule();
 }
