@@ -853,7 +853,7 @@ class RunLogFeed(_Poller):
                 if ts - time.time() > 60 and not self.just_went_out((ts, rec["nature"], rec["address"]), rows):
                     continue
                 nature = rec["nature"]
-                if nature.lower() in ("withheld", "stand by", "standby", "fire police", "assist", "drill"):
+                if nature.lower() in ("withheld", "stand by", "standby", "fire police", "assist", "drill", "duty officer"):
                     continue
                 key = f"runlog:{self.name}:{int(ts)}:{nature}:{rec['address']}"
                 if key in self.done:

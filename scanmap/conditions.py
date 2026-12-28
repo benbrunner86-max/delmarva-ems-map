@@ -88,6 +88,40 @@ def surge_note(text: str) -> str:
     return f"{a + ' to ' + b if b else a} {'foot' if not b and a in ('1', '1/2') else 'feet'} of water above ground"
 
 
+_SMALL = {"a", "an", "and", "at", "between", "by", "due", "for", "from", "in", "is", "near", "of", "on", "or", "the", "to", "until", "with"}
+_DATES = {d.lower(): d for d in ("Mon Tue Wed Thu Fri Sat Sun Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec Monday Tuesday Wednesday "
+                                 "Thursday Friday Saturday Sunday January February April June July August September October November December").split()}
+
+
+def road_words(text: str, sentence: bool = False) -> str:
+    """'DE-9 (TAYLORS BRIDGE RD) IS CLOSED FOR ROAD WORK' -> 'DE-9 (Taylors Bridge Rd) is closed for road work'
+    for a place line; sentence=True leaves only the first word, route names, days and months with a capital."""
+    plain = {"closed", "road work", "roadwork", "lane", "lanes", "construction"}
+    out, start = [], True
+    words = re.split(r"(\s+)", str(text or "").strip())
+    for k, w in enumerate(words):
+        if not w or w.isspace():
+            out.append(w); continue
+        core = re.sub(r"^\W+|\W+$", "", w); low = core.lower()
+        nxt = next((x for x in words[k + 1:] if x.strip()), "").strip(".,;:()").lower()
+        prev = next((x for x in reversed(words[:k]) if x.strip()), "").strip(".,;:()").lower()
+        if re.fullmatch(r"(us|md|de|va|sr|i)(-\d+\w*)?(/((us|md|de|va|sr|i)-?)?\d+)*", low) and (("-" in low) or nxt[:1].isdigit()):
+            new = core.upper()
+        elif low in ("nb", "sb", "eb", "wb") or (len(low) == 1 and low.isalpha() and low != "a"):
+            new = core.upper()
+        elif low in _DATES or (low == "may" and re.match(r"\d", nxt)):
+            new = _DATES.get(low, "May")
+        elif low in _SMALL and not start:
+            new = low
+        elif not start and (sentence or low in plain or (low == "work" and prev == "road") or (low == "road" and nxt == "work")):
+            new = low
+        else:
+            new = re.sub(r"(^|[/-])([a-z])", lambda m: m.group(1) + m.group(2).upper(), low)
+        out.append(w.replace(core, new, 1) if core else w)
+        start = bool(re.search(r"[.!?]$", w)) and len(core) > 3
+    return "".join(out)
+
+
 def storm_track(params: dict) -> dict | None:
     """Where the storm was, which way it's heading and how fast, from the warning itself:
     '2026-12-27T05:15:00-00:00...storm...264DEG...30KT...38.33,-75.62' (264 is where it comes FROM)."""
@@ -548,7 +582,7 @@ class Conditions:
                     where = re.sub(r"^\s*(Active Closure|Closure)\s*@\s*", "", str(a.get("description") or a.get("name") or ""))
                     where = re.sub(r"\s*\(MM [^)]*\)", "", where).strip()
                     out.append({"id": f"md:{a.get('id')}", "kind": "closure" if full else "work",
-                                "where": where.title().replace("Us ", "US ").replace("Md ", "MD ").replace("I-", "I-"),
+                                "where": road_words(where),
                                 "detail": lanes, "county": county, "lat": float(a["lat"]), "lon": float(a["lon"])})
             except Exception as e:
                 log.warning("CHART closures failed: %s", e)
@@ -569,8 +603,8 @@ class Conditions:
                     else:
                         continue
                     where, _, detail = text.partition(":")
-                    out.append({"id": f"de:{a.get('id')}", "kind": kind, "where": where.strip().title(),
-                                "detail": (detail.strip() or str(a.get("impact") or "")).capitalize(),
+                    out.append({"id": f"de:{a.get('id')}", "kind": kind, "where": road_words(where),
+                                "detail": road_words(detail.strip() or str(a.get("impact") or ""), sentence=True),
                                 "county": cmap.get(((w.get("county") or {}).get("code") or ""), ""),
                                 "lat": float(w["lat"]), "lon": float(w["lon"])})
             except Exception as e:

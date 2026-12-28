@@ -25,7 +25,7 @@ html.fit169 #list b{font-size:17.5px}
 html.fit169 #list small{font-size:15px}
 html.fit169 #list .st,html.fit169 #list b .alarm{font-size:12.5px}
 html.fit169 aside h2{font-size:16.5px}
-html.fit169 .leaflet-popup-content{font-size:19px;min-width:390px;max-height:480px}
+html.fit169 .leaflet-popup-content{font-size:19px;min-width:390px;max-height:none !important;overflow:visible !important}
 html.fit169 .leaflet-popup-content h3{font-size:24px}
 html.fit169 .leaflet-popup-content .meta,html.fit169 .leaflet-popup-content .loc span,html.fit169 .leaflet-popup-content .also{font-size:16px}
 html.fit169 .leaflet-popup-content .also b{font-size:15px}
@@ -276,6 +276,7 @@ html.fit169 #temps b{font-size:23px}
 .legend i.radar{width:40px;height:7px;background:linear-gradient(90deg,#04e9e7,#019ff4,#02fd02,#01c501,#fdf802,#fd9500,#fd0000,#bc0000,#f800fd)}
 .radarBadge{display:none;background:#0b1726ee;border:1px solid var(--line);border-radius:8px;padding:6px 12px;color:var(--ink);font:600 15px Outfit,sans-serif}
 .radarBadge b{color:#7fd4ff}
+#map.no-tint .leaflet-alert-pane path,#map.tor-close .leaflet-alert-pane path{fill-opacity:0 !important}
 #map.radar-show .radarBadge,#map.tor-show .radarBadge{display:block}
 #map .leaflet-namesPane-pane,#map .leaflet-names-pane{filter:brightness(2.4) drop-shadow(0 0 1px #000) drop-shadow(0 0 2px #000)}
 #map.fc-show .radarBadge{background:#3b1a5cf2;border:2px solid #d9a6ff;padding:8px 14px;font-size:20px}
@@ -1325,6 +1326,13 @@ function callLevel(nature) {
 }
 const levelHtml = i => { const l = callLevel(i.nature);
   return l ? `<div class="lvl" style="border-color:${l[3]}"><b style="color:${l[3]}">${l[0]}:</b> ${esc(l[1])}<span>${esc(l[2])}</span></div>` : ''; };
+function detailLine(i) {
+  const words = t => (String(t || '').toLowerCase().match(/[a-z0-9]+/g) || []);
+  const shown = new Set(words([i.nature, i.town, i.county, i.business, i.road, i.block, i.street_name, i.cross_streets, i.between, i.landmark].join(' ')).concat(['in', 'at', 'on', 'near', 'of', 'the', 'and', 'block']));
+  if (!words(i.details).some(w => !shown.has(w))) return '';
+  if (i.phase === 'cleared' && /^\W*((all|right|left|both|some|\d+)\s+)*(travel\s+)?(lanes?|road|roadway)\s+(is\s+|are\s+)?(closed|blocked)\W*$/i.test(i.details)) return '';
+  return `<div class="det">${esc(i.details)}</div>`;
+}
 function popupHtml(i) {
   const status = i.phase === 'cleared' ? (i.status === 'Inactive' ? '<span class="tag idle">Inactive · no recent updates</span>'
                : `<span class="tag">${i.status === 'Ended' ? 'Ended' : 'Cleared'} ${esc(i.cleared_local || '')}</span>`)
@@ -1337,7 +1345,7 @@ function popupHtml(i) {
     ${locLine(i)}
     <div class="meta">${i.category === 'power' ? `Out since ${esc(i.first_called_local)} · ${outFor(i)} · ZIP-code area`
                                                : `First called ${esc(i.first_called_local)}${i.precision !== 'street' ? ' · approximate location' : ''}`}</div>
-    ${i.phase === 'traffic' || !i.details ? '' : `<div class="det">${esc(i.details)}</div>`}${i.phase === 'traffic' ? '' : levelHtml(i)}${status}${alsoHtml(i)}`;
+    ${i.phase === 'traffic' ? '' : detailLine(i)}${i.phase === 'traffic' ? '' : levelHtml(i)}${status}${alsoHtml(i)}`;
 }
 
 // The call list always shows the newest calls first: it stays scrolled to the top, even while the map
@@ -1475,9 +1483,18 @@ const minorWindow = () => Date.now() < minorUntil;
 const flashLayer = L.layerGroup().addTo(map);
 // The cards for alerts, roads and tornado warnings always show in full: clear of the legend, the moon, the notice in the
 // corner and the edges of the map. A card that's too tall gets wider first, then shrinks until all of it fits.
-function openCard() { areaPopup.openOn(map); areaPopup.base = {off:L.point(areaPopup.options.offset), max:areaPopup.options.maxWidth}; fitCard(); }
+// (a call's card shrinks the same way, but the map slides instead of the card, so it keeps pointing at the pin.)
+let card = null, cardSlid = false, moving = false;
+map.on('movestart', () => moving = true);
+map.on('popupopen', e => {
+  card = e.popup; cardSlid = false;
+  if (!card.base) card.base = {off:L.point(card.options.offset), max:card.options.maxWidth};
+  fitCard(); setTimeout(fitCard, 1200);
+});
+map.on('popupclose', e => { if (card === e.popup) card = null; });
+function openCard() { areaPopup.openOn(map); }
 function fitCard() {
-  const p = areaPopup, el = p && p.base && p.isOpen() && p.getElement();
+  const p = card, el = p && p.base && p.isOpen() && p.getElement(), onPin = p !== areaPopup;
   if (!el) return;
   const wrap = el.querySelector('.leaflet-popup-content-wrapper'), tip = el.querySelector('.leaflet-popup-tip-container');
   const m = mapEl.getBoundingClientRect(), at = q => { const e = mapEl.querySelector(q), b = e && e.getBoundingClientRect(); return b && b.width ? b : null; };
@@ -1489,7 +1506,7 @@ function fitCard() {
     if (g) box.t = Math.max(box.t, g.bottom - m.top + 8);
   }
   const W = box.r - box.l, H = box.b - box.t;
-  const set = (max, off) => { p.options.maxWidth = max; p.options.offset = off; p.update(); };
+  const set = (max, off) => { const ap = p.options.autoPan; Object.assign(p.options, {maxWidth:max, offset:off, autoPan:false}); p.update(); p.options.autoPan = ap; };
   wrap.style.transform = ''; wrap.style.transformOrigin = '50% 100%'; tip.style.visibility = '';
   set(p.base.max, p.base.off);
   for (let w = p.base.max; wrap.offsetHeight > H * .7 && w < 560 && w + 80 < W; ) { w += 80; set(w, p.base.off); }
@@ -1497,12 +1514,14 @@ function fitCard() {
   if (k < 1) wrap.style.transform = `scale(${k.toFixed(3)})`;
   const r = wrap.getBoundingClientRect(), x0 = r.left - m.left, y0 = r.top - m.top;
   const dx = Math.max(box.l - x0, 0) + Math.min(box.r - (x0 + r.width), 0), dy = Math.max(box.t - y0, 0) + Math.min(box.b - (y0 + r.height), 0);
-  if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+  if (onPin) {
+    if (m.width > 700 && !cardSlid && !moving && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) { cardSlid = true; map.panBy([-dx, -dy], {duration:.4}); }
+  } else if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
     set(p.options.maxWidth, p.base.off.add([dx, dy]));
     tip.style.visibility = 'hidden';                       // it no longer points at the exact spot
   }
 }
-map.on('moveend resize', fitCard);
+map.on('moveend', () => { moving = false; fitCard(); }); map.on('resize', () => fitCard());
 function showRoad(r) {
   if (!r) return false;
   if (!playing) cut();
@@ -1587,6 +1606,9 @@ function showArea(which) {
 // Each part goes through its list again until its time is up. Whatever it didn't get to comes first (after the radar
 // and winds, or after the latest calls) the next time, so nothing is left out however long the lists get.
 // A new call (45 seconds) or a new warning breaks in right away; that time doesn't count, and what it interrupted plays again.
+// a call with only "Medical Emergency" (or no details) and a town gets a short turn; fires, crashes and the rest get the full one
+const PLAIN = /^(medical emergency|incident - no details available|medical|sick person|ems call)$/i, PLAIN_SECS = 12;
+const callSecs = (i, full) => PLAIN.test(i.nature || '') && !i.road && !i.cross_streets && !(i.reports || []).length ? PLAIN_SECS : full;
 const WX_BLOCK = 5 * 60e3, CALL_BLOCK = 10 * 60e3, LATEST = 10, EXTRA_SECS = 10, ACTIVE_SECS = 20, PUBLIC_SECS = 30;
 let block = '', blockEnd = 0, queue = [], leftover = {wx:[], calls:[]}, now = null, playing = false, pausedAt = 0;
 // road-feed items (CHART, DelDOT, TomTom, HERE, slowdowns) more than 3 hours old stay on the board but drop out of
@@ -1609,12 +1631,12 @@ function lineUp(which, peek) {            // peek: only looking, leave the left-
     const road = r => ({k:'road', id:r.id});
     head = [...pubList.map(a => ({k:'public', id:pubKey(a)})),
             ...safety.map(i => ({k:'safety', id:i.id, secs:PUBLIC_SECS})),
-            ...latest.map(i => ({k:'latest', id:i.id, secs:cfg.rotate_10_plus || 30}))];
+            ...latest.map(i => ({k:'latest', id:i.id, secs:callSecs(i, cfg.rotate_10_plus || 30)}))];
     rest = [...roadList.filter(r => r.kind === 'closure').map(road),
             ...incidents.filter(i => i.category === 'power' && open(i)).map(i => ({k:'power', id:i.id, secs:EXTRA_SECS})),
             ...roadList.filter(r => r.kind !== 'closure').map(road),
             ...incidents.filter(i => i.category !== 'power' && open(i) && !oldFeed(i) && !latest.includes(i) && !safety.includes(i))
-              .map(i => ({k:'active', id:i.id, secs:ACTIVE_SECS}))];
+              .map(i => ({k:'active', id:i.id, secs:callSecs(i, ACTIVE_SECS)}))];
   }
   const first = leftover[which].map(x => rest.find(y => same(x, y))).filter(Boolean);     // still there: these go first
   if (!peek) leftover[which] = [];
@@ -1742,7 +1764,9 @@ function step() {
   }
   overview();
 }
-const runFor = secs => { curSecs = secs; nextSwitchAt = Date.now() + secs * 1000; drawNext(); };
+// zoomed in to a call or a road, an alert's shading would tint the whole screen: just its outline then
+const outlinesOnly = () => mapEl.classList.toggle('no-tint', !radarMode && (showingArea === 'road' || (!showingArea && !!focusId)));
+const runFor = secs => { outlinesOnly(); curSecs = secs; nextSwitchAt = Date.now() + secs * 1000; drawNext(); };
 // what comes next, in the header: "Next: Wind gusts in 0:24"
 function nameOf(it) {                     // '' when it's gone or has nothing to show, so it will be skipped
   const x = {radar:'Radar', forecast:fcReady() ? 'Future radar' : '', wind:seatWinds().length ? 'Wind speeds' : '',
@@ -1779,7 +1803,9 @@ function drawNext() {
   if (tornadoOn) { a.textContent = 'TORNADO WARNING'; b.textContent = ''; return; }
   if (!nextSwitchAt) return;
   const n = nextUp(), secs = Math.max(0, Math.round((n.at - Date.now()) / 1000));
-  a.textContent = 'Next: ' + n.name;
+  a.style.fontSize = ''; a.textContent = 'Next: ' + n.name;
+  if (a.scrollWidth > a.clientWidth) a.textContent = 'Next: ' + n.name.replace(/ Warning$/, ' Warn.').replace(/ Advisory$/, ' Adv.');
+  if (a.scrollWidth > a.clientWidth) a.style.fontSize = '.86em';
   b.textContent = ` in ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
 }
 function cut() {                          // something breaks in: remember what was playing, and stop the clock
@@ -1805,7 +1831,7 @@ function apply(snapshot, newFocus) {
     siCredit = true; map.attributionControl.addAttribution('Some scanner calls: ScannerIntel');
   }
   const cutoff = Date.now() / 1000 - 24 * 3600;     // calls of the last 24 hours, newest first
-  incidents = snapshot.filter(i => i.phase !== 'cleared' || (i.cleared_at || 0) >= cutoff || (i.first_called || 0) >= cutoff)
+  incidents = snapshot.filter(i => !/^duty officer$/i.test(i.nature || '')).filter(i => i.phase !== 'cleared' || (i.cleared_at || 0) >= cutoff || (i.first_called || 0) >= cutoff)
                       .sort((a, b) => (b.first_called || 0) - (a.first_called || 0));
   // a call that really just came up (not one already on the board that got an update or reopened, and
   // called within the last 10 minutes): tone, zoom right away, flash red on the board and hold 45 s, once
@@ -1826,7 +1852,7 @@ function apply(snapshot, newFocus) {
     if (onScreen) { render(); return step(); }
   }
   render();
-  if (focusId) markers.get(focusId)?.setPopupContent(popupHtml(incidents.find(i => i.id === focusId)));
+  if (focusId) markers.get(focusId)?.setPopupContent(popupHtml(incidents.find(i => i.id === focusId))) && fitCard();
 }
 
 // Right-click a call in the list -> "Remove from map" (your own map only; the public stream view has no menu).
