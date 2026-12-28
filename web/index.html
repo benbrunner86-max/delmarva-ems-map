@@ -280,7 +280,7 @@ html.fit169 #temps b{font-size:23px}
 #map.wx-show .leaflet-traffic-pane{display:none}
 #map .leaflet-alert-pane{transition:opacity .4s}
 #map.wx-show .leaflet-alert-pane{opacity:.22}
-#map.tor-close .leaflet-focus-pane path{fill-opacity:0 !important}
+#map.tor-close .leaflet-focus-pane path{fill-opacity:.2 !important;stroke-width:5px}
 #map.no-tint .leaflet-alert-pane path,#map.tor-close .leaflet-alert-pane path{fill-opacity:0 !important}
 #map.radar-show .radarBadge,#map.tor-show .radarBadge{display:block}
 #map .leaflet-namesPane-pane,#map .leaflet-names-pane{filter:brightness(2.4) drop-shadow(0 0 1px #000) drop-shadow(0 0 2px #000)}
@@ -1073,21 +1073,25 @@ function drawCrawl(cond, sample) {
   const wx = (cond.alerts || []).filter(a => !CRAWL_SKIP.has(a.event) && (shownAlways(a) || everyday(a) || minorWindow())).sort((x, y) => (y.event === 'Tornado Warning') - (x.event === 'Tornado Warning') || ({warning:0, watch:1, advisory:2}[x.kind] - {warning:0, watch:1, advisory:2}[y.kind]));
   const wxItem = a => { const c = wxColor(a);
     if (a.kind === 'advisory') return `<span><b class="w" style="background:transparent;color:${c};border:1.5px dotted ${c}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.note ? ' (' + esc(a.note) + ')' : ''}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`;
-    return `<span><b class="w" style="background:${c};color:${inkOn(c)}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.note ? ' (' + esc(a.note) + ')' : ''}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}</span>`; };
+    return `<span><b class="w" style="background:${c};color:${inkOn(c)}">${esc(a.event)}</b> ${esc(a.marine ? shortWhere(a.where) : (a.counties || []).join(', '))}${a.note ? ' (' + esc(a.note) + ')' : ''}${a.ends ? ' until ' + esc(fmtEnd(a.ends)) : ''}${a.event === 'Tornado Warning' ? '.' + esc(stormCrawl(a)) : ''}</span>`; };
   const pubItem = a => `<span><b class="w pa ${esc(a.kind)}">${esc(a.title)}</b> ${esc(String(a.text || '').replace(new RegExp('^' + a.title + '[:\\s-]*', 'i'), ''))}</span>`;
   const fogItem = f => `<span><b class="w" style="background:#c9d3dc;color:#07111d">Fog</b> ${esc(f.town)}: visibility ${fmtMi(f.mi)}</span>`;
   let items, label = 'Weather', mode = '';
   if (pub.length) {
     items = [...pub.map(pubItem), ...wx.filter(a => /^(Tornado|Hurricane|Extreme Wind) Warning$/.test(a.event)).map(wxItem)];
     label = 'Alert'; mode = 'pa';
+  } else if (wx.some(a => a.event === 'Tornado Warning')) {        // nothing else runs while one is in effect
+    items = wx.filter(a => a.event === 'Tornado Warning').map(wxItem);
+    label = 'Tornado'; mode = 'pa';
   } else if (wx.some(shownAlways)) {
     items = [...wx.map(wxItem), ...(cond.fog || []).map(fogItem)];
   } else {
     items = [...wx.map(wxItem), ...(cond.fog || []).map(fogItem)];      // temperatures have their own box
   }
+  const torNow = label === 'Tornado';
   // Bay Bridge conditions (from the message signs at the bridge) lead the crawl while they last
   const bb = cond.baybridge || [];
-  if (bb.length) items.unshift(...bb.map(x => `<span><b class="w" style="background:${x.kind === 'closure' ? '#c40000' : '#ffb000'};color:${x.kind === 'closure' ? '#fff' : '#1a1000'}">BAY BRIDGE</b> ${esc(x.text)}</span>`));
+  if (bb.length && !torNow) items.unshift(...bb.map(x => `<span><b class="w" style="background:${x.kind === 'closure' ? '#c40000' : '#ffb000'};color:${x.kind === 'closure' ? '#fff' : '#1a1000'}">BAY BRIDGE</b> ${esc(x.text)}</span>`));
   if (sample) items.unshift('<span>Sample, not live</span>');
   // watches and advisories normally take turns in the crawl; with nothing else to show, any in effect stay up
   if (!items.length) items = (cond.alerts || []).filter(a => !CRAWL_SKIP.has(a.event)).map(wxItem);
@@ -1225,8 +1229,8 @@ drawTide(); setInterval(skyTick, 60e3); setInterval(drawTide, 8e3);
 // never on the stream's own page (/public/...), whatever its address says
 const TOR_TEST = location.hash === '#tornado-test' && !location.pathname.includes('/public/') && {id:'tor-test', event:'Tornado Warning', kind:'warning', counties:['TEST ONLY, Talbot'], where:'', marine:false,
   headline:'TEST ONLY, not a real warning', ends:new Date(Date.now() + 30 * 60e3).toISOString(),
-  track:{at:Date.now() / 1000 - 120, lat:38.755, lon:-76.10, toward:60, mph:30},
-  shapes:[{type:'Polygon', coordinates:[[[-76.19,38.72],[-76.13,38.66],[-75.86,38.80],[-75.90,38.93],[-76.05,38.86],[-76.19,38.72]]]}]};
+  track:{at:Date.now() / 1000 - 120, lat:38.755, lon:-76.10, toward:34, mph:30},
+  shapes:[{type:'Polygon', coordinates:[[[-76.19,38.72],[-76.10,38.66],[-75.89,38.86],[-75.90,38.97],[-76.03,38.95],[-76.19,38.72]]]}]};
 // The test waits for a click (browsers allow no sound before one), then runs like the real thing: a few seconds of the
 // normal map, the warning comes in with its alarm, takes over the screen and crawl, and is cancelled after 2.5 minutes.
 let torTestOn = false;
@@ -1241,9 +1245,10 @@ if (TOR_TEST) {
     torTestOn = true; applyConditions(lastCond);
     setTimeout(() => { torTestOn = false; lastCond.alerts = (lastCond.alerts || []).filter(a => a.id !== 'tor-test'); applyConditions(lastCond); }, 150e3);
   };
-  b.addEventListener('click', () => { b.remove(); setTimeout(issue, 8000); });
+  b.addEventListener('click', () => { b.remove(); toneCtx = toneCtx || new (window.AudioContext || window.webkitAudioContext)(); toneCtx.resume(); setTimeout(issue, 8000); });
 }
 function applyConditions(cond, sample) {
+  if (TOR_TEST && torTestOn && !(cond.alerts || []).some(a => a.id === 'tor-test')) (cond.alerts = cond.alerts || []).push(TOR_TEST);     // made up, on this screen only
   // watches and advisories issued by county or zone: draw every county they name from our own outlines,
   // so a watch never shows only part of its area (some zone outlines don't load or belong to other states)
   for (const a of cond.alerts || []) {
@@ -1271,8 +1276,6 @@ function applyConditions(cond, sample) {
   drawRoadwork([...(cond.roadwork || []), ...(bbs.length ? [{id:'baybridge:' + bbs.map(x => x.text).join('|'), bb:true,
     kind: bbs.some(x => x.kind === 'closure') ? 'closure' : 'work', where:'Chesapeake Bay Bridge (US 50/301)',
     detail: bbs.map(x => x.text).join(' · '), county:"Queen Anne's", lat:38.993, lon:-76.372}] : [])]);
-  if (TOR_TEST && torTestOn && !(cond.alerts || []).some(a => a.id === 'tor-test')) {          // ...#tornado-test: a made-up warning on this screen only
-    (cond.alerts = cond.alerts || []).push(TOR_TEST); drawAlerts(cond.alerts); drawCrawl(cond, true); }
   wxList = (cond.alerts || []).filter(a => (a.shapes || []).length || (a.rings || []).length);
   warnList = wxList.filter(shownAlways);
   minorList = wxList.filter(a => !shownAlways(a));
@@ -1709,6 +1712,47 @@ function stormAt(t, when) {               // the track carried forward in a stra
   const mi = t.mph * (when / 1000 - t.at) / 3600, d = t.toward * Math.PI / 180;
   return [t.lat + mi * Math.cos(d) / 69.05, t.lon + mi * Math.sin(d) / (69.17 * Math.cos(t.lat * Math.PI / 180))];
 }
+const DIRS = ['north','northeast','east','southeast','south','southwest','west','northwest'];
+const dirName = deg => DIRS[Math.round(((deg % 360) + 360) % 360 / 45) % 8];
+// miles and compass direction from one point to another
+function wayTo(a, b) {
+  const y = (b[0] - a[0]) * 69.05, x = (b[1] - a[1]) * 69.17 * Math.cos(a[0] * Math.PI / 180);
+  return {mi:Math.hypot(x, y), deg:Math.atan2(x, y) * 180 / Math.PI};
+}
+const allTowns = () => typeof LABELS !== 'undefined' ? LABELS.towns : [];
+// "near Easton" or "4 miles southwest of Easton"
+function nearTown(p) {
+  let best = null;
+  for (const [name, la, lo] of allTowns()) { const w = wayTo([la, lo], p); if (!best || w.mi < best.mi) best = {name, ...w}; }
+  return !best ? '' : best.mi < 2 ? `near ${best.name}` : `${Math.round(best.mi)} miles ${dirName(best.deg)} of ${best.name}`;
+}
+// Where a tornado warning's storm is now, which way it's moving, and the towns ahead of it inside the warned area with
+// about when it gets to each: worked out from the position, direction and speed in the warning.
+function stormPlaces(a) {
+  const t = a.track, now_ = Date.now(), end = a.ends ? new Date(a.ends).getTime() : now_ + 45 * 60e3;
+  const inside = allTowns().filter(x => inAlert(a, x[1], x[2]));
+  if (!t || now_ / 1000 - t.at > 5400) return {at:'', moving:'', ahead:[], inside:inside.sort((x, y) => y[3] - x[3]).slice(0, 6).map(x => x[0])};
+  const p = stormAt(t, now_), ahead = [];
+  // no town ahead inside the area: name the nearest one beyond it, with no time
+  const reach = t.mph >= 5 && allTowns().map(([name, la, lo]) => ({name, w:wayTo(p, [la, lo])}))
+    .map(({name, w}) => ({name, along:w.mi * Math.cos((w.deg - t.toward) * Math.PI / 180), side:Math.abs(w.mi * Math.sin((w.deg - t.toward) * Math.PI / 180))}))
+    .filter(x => x.along > 1 && x.along < 20 && x.side <= 4).sort((x, y) => x.along - y.along)[0];
+  if (t.mph >= 5) for (const [name, la, lo] of inside) {
+    const w = wayTo(p, [la, lo]), off = (w.deg - t.toward) * Math.PI / 180, along = w.mi * Math.cos(off), side = Math.abs(w.mi * Math.sin(off));
+    const when = now_ + along / t.mph * 3600e3;
+    if (along > 1 && side <= 3.5 && when < end) ahead.push({name, when});
+  }
+  ahead.sort((x, y) => x.when - y.when);
+  if (!ahead.length && reach) ahead.push({name:reach.name});
+  return {at:nearTown(p), moving:t.mph >= 5 ? `moving ${dirName(t.toward)} at ${Math.round(t.mph)} mph` : 'nearly stationary', ahead:ahead.slice(0, 5), inside:[]};
+}
+const shortTime = ms => new Date(Math.round(ms / 300e3) * 300e3).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York'});
+function stormCrawl(a) {
+  const s = stormPlaces(a);
+  return (s.at ? ` Storm estimated ${s.at}, ${s.moving}.` : '')
+    + (s.ahead.length ? ` Heading toward ${s.ahead.map(x => x.when ? `${x.name} (about ${shortTime(x.when)})` : x.name).join(', ')}.` : '')
+    + (s.inside.length ? ` Includes ${s.inside.join(', ')}.` : '') + ' If you are in the warned area, take shelter now.';
+}
 function tornadoShots(a) {
   const out = [{a, secs:12}], t = a.track, now_ = Date.now();
   if (t && now_ / 1000 - t.at < 5400) for (const min of [0, 10, 20]) {
@@ -1727,15 +1771,19 @@ function tornadoClose(sh) {
   showingArea = 'warn'; areaSecs = sh.secs;
   if (ring) { map.removeLayer(ring); ring = null; }
   map.closePopup();
-  map.flyTo(p, TOR_ZOOM, {duration:1.6});
+  flashLayer.clearLayers(); drawAlertShapes(a, flashLayer, 'focusPane');      // the red area stays on at street level
+  if (map.getZoom() === TOR_ZOOM) map.setView(p, TOR_ZOOM, {animate:false});       // one close-up to the next: straight there, so the red never drops out
+  else map.flyTo(p, TOR_ZOOM, {duration:1.6});
   const c = wxColor(a);
   if (sh.storm) L.circle(p, {radius:1200, color:'#fff', weight:3, dashArray:'8 7', fill:false, interactive:false, pane:'alertPane'}).addTo(torMark);
   const clock = new Date(Date.now() + (sh.min || 0) * 60e3).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York'});
-  const dir = t && ['north','northeast','east','southeast','south','southwest','west','northwest'][Math.round(t.toward / 45) % 8];
+  const dir = t && dirName(t.toward), sp = sh.storm ? stormPlaces(a) : null;
   areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:320, className:'areaPop', offset:[0, -120]}).setLatLng(p)
     .setContent(`<h3><span class="wxchip" style="background:${c};color:${inkOn(c)}">${esc(a.event)}</span></h3>
       <div class="where">${a.id === 'tor-test' ? 'TEST ONLY · ' : ''}${sh.town ? esc(sh.town) : sh.min ? `Estimated storm position, ${esc(clock)}` : 'Estimated storm position now'}</div>
-      <div class="meta">${sh.storm ? `Moving ${dir} at ${Math.round(t.mph)} mph · ` : ''}${a.ends ? `Until ${esc(fmtEnd(a.ends))}` : ''}</div>`);
+      <div class="meta">${sh.storm ? `Moving ${dir} at ${Math.round(t.mph)} mph · ` : ''}${a.ends ? `Until ${esc(fmtEnd(a.ends))}` : ''}</div>
+      ${sp && !sh.min && sp.at ? `<div class="det">${esc(sp.at[0].toUpperCase() + sp.at.slice(1))}</div>` : ''}
+      ${sp && sp.ahead.length ? `<div class="det"><b>Heading toward</b> ${esc(sp.ahead.slice(0, 3).map(x => x.name).join(', '))}</div>` : ''}`);
   setTimeout(() => showingArea === 'warn' && tornadoOn && openCard(), 1700);
   render();
   schedule();
@@ -1959,7 +2007,7 @@ function toneFor(i) {
 }
 // a newly issued Tornado Warning: four buzzy alarm beats (618 Hz with overtones), each fading out
 function toneTornado() {
-  if (!STREAM_VIEW && !music.on) return;
+  if (!STREAM_VIEW && !music.on && !TOR_TEST) return;
   const parts = [[618, 1], [1236, 0.45], [1854, 0.2], [580, 0.25]];
   playTone(seg => { for (let k = 0; k < 4; k++) seg(parts, k * 2.25, 1.55, 0.75); }, 3 * 2.25 + 1.55);
 }

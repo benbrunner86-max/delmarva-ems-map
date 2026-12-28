@@ -212,7 +212,8 @@ p.n{{color:#9db3c8;font-size:14px}}</style></head><body>
         return web.json_response(self.map_cfg)
 
     async def index(self, request):
-        return web.FileResponse(WEB_DIR / "index.html")
+        # always check for a newer page: browsers were reusing an old copy
+        return web.FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
     @staticmethod
     async def _optional_js(name: str):
