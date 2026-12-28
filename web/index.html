@@ -52,6 +52,9 @@ header h1 .now{background:#ff5c3a;color:#fff;font-size:13px;font-weight:800;lett
 #mode{margin-left:auto;font-size:13px;color:var(--dim);display:flex;align-items:center;gap:8px}
 #mode i{width:9px;height:9px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px #5fd39a33}
 #mode.demo i{background:var(--crash);box-shadow:0 0 0 4px #ffd23f33}
+#rotateInfo{display:flex;gap:0;white-space:pre;min-width:0;flex:0 1 auto;max-width:255px;font-variant-numeric:tabular-nums}
+#rotateInfo span{overflow:hidden;text-overflow:ellipsis}
+#rotateInfo em{font-style:normal;flex:none}
 #clock{font-family:Outfit,sans-serif;font-size:20px;font-weight:600;white-space:nowrap;flex:none;margin-left:6px}
 /* every digit has its own slot, so the ticking clock never changes width or moves what's beside it */
 #clock i{display:inline-block;width:.67em;text-align:center;font-style:normal}
@@ -85,7 +88,7 @@ html.fit169 .disclaimer{font-size:12.5px;max-width:360px}
   <h1><svg class="brand" height="58" aria-label="Delmarva Incidents Now" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 372 120" role="img"> <rect width="372" height="120" rx="20" fill="#0b1726"/> <g transform="translate(10 10)"> <path d="M40 6 L56 6 L58 16 L64 26 L74 37 L80 45 L79 58 L76 70 L70 82 L62 92 L56 97 L53 91 L47 81 L39 75 L28 71 L34 65 L22 60 L30 54 L20 48 L32 42 L26 34 L36 28 L33 18 L38 12 Z" fill="#16314f" stroke="#4fb3e8" stroke-width="2.4" stroke-linejoin="round"/> <circle cx="54" cy="50" r="17" fill="none" stroke="#ff5c3a" stroke-width="2" opacity=".35"/> <circle cx="54" cy="50" r="10.5" fill="none" stroke="#ff5c3a" stroke-width="2.4" opacity=".7"/> <circle cx="54" cy="50" r="5" fill="#ff5c3a"/> </g> <g font-family="Outfit, 'Segoe UI', Arial, sans-serif"> <text x="112" y="58" font-size="40" font-weight="700" fill="#e8f1fa" letter-spacing="-0.5">Delmarva</text> <text x="112" y="96" font-size="32" font-weight="600" fill="#4fb3e8">Incidents</text> <rect x="262" y="70" width="78" height="32" rx="7" fill="#ff5c3a"/> <text x="301" y="94" font-size="22" font-weight="800" fill="#ffffff" text-anchor="middle" letter-spacing="2">NOW</text> </g> </svg></h1>
   <div class="stat"><span class="num" id="count">0</span> calls in 24 hrs</div>
   <div class="stat"><span class="num" id="activeCount">0</span> active</div>
-  <div class="stat" id="rotateInfo">Overview</div>
+  <div class="stat" id="rotateInfo"><span></span><em></em></div>
   <div id="sky" hidden>
     <svg class="tideRow" viewBox="0 0 18 18" aria-hidden="true"><path d="M1 7c2.7-3 5.3-3 8 0s5.3 3 8 0M1 13c2.700-3 5.300-3 8 0s5.3 3 8 0" fill="none" stroke="#4fb3e8" stroke-width="2" stroke-linecap="round"/></svg>
     <span class="tideRow" id="tide" title="NOAA tide predictions"></span>
@@ -165,6 +168,7 @@ html.fit169 #cam p{font-size:15px}
 .leaflet-popup-content .where{color:var(--sky);font-weight:600}
 .leaflet-popup-content .also{margin-top:6px;padding-top:5px;border-top:1px solid var(--line);font-size:11.5px}
 .leaflet-popup-content .also b{display:block;color:var(--dim);font-weight:600;font-size:11px;margin-bottom:1px}
+#map .leaflet-popup.areaPop .leaflet-popup-content{max-height:none !important;overflow:visible !important}
 .leaflet-popup.areaPop .det{display:block;-webkit-line-clamp:unset;overflow:visible}   /* the whole text; the card is fitted to the screen */
 .leaflet-popup-content .also p{margin:2px 0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .leaflet-popup-content .also a{color:var(--sky)}
@@ -834,7 +838,6 @@ function radarShow() {                    // the whole peninsula, radar bold, ab
   map.closePopup();
   mapEl.classList.add('radar-show');
   map.flyToBounds(OVERVIEW, {duration:1.6});
-  document.getElementById('rotateInfo').textContent = 'Radar · last 2 hours';
   radarLayersOn();
   // The older frames only download once the show starts (and the zoomed-out view needs new tiles), so the
   // latest radar shows bold right away while the rest load; the loop starts once every frame is in
@@ -848,10 +851,11 @@ function radarShow() {                    // the whole peninsula, radar bold, ab
       const loading = radarFrames.some(f => f.layer.isLoading && f.layer.isLoading());
       if (loading && Date.now() - t0 < 8000) { radarTimer = setTimeout(ready, 250); return; }
       radarFrame(0); radarTick();
-      clearTimeout(radarEndTimer); radarEndTimer = setTimeout(step, RADAR_SHOW);
+      clearTimeout(radarEndTimer); radarEndTimer = setTimeout(step, RADAR_SHOW); runFor(RADAR_SHOW / 1000);
     };
     ready();
   }, 1700);                                                            // after the zoom-out
+  runFor(RADAR_SHOW / 1000 + 2);
   radarEndTimer = setTimeout(step, RADAR_SHOW + 12e3);                 // safety net
 }
 function radarStop() {                    // back to the faint loop (a new call can also end the show early)
@@ -938,7 +942,6 @@ function forecastShow() {
   clearTimeout(rotateTimer);
   mapEl.classList.add('radar-show', 'fc-show');
   map.flyToBounds(OVERVIEW, {duration:.6});
-  document.getElementById('rotateInfo').textContent = '24-hour forecast';
   radarFrames.forEach(f => f.layer.setOpacity(0));         // no live radar under the forecast
   const show = fcFrames.filter(f => f.t > Date.now());
   fcLayers = show.map(f => L.imageOverlay(f.url, FC_BOUNDS, {pane:'radarPane', opacity:0, interactive:false}).addTo(map));
@@ -949,6 +952,7 @@ function forecastShow() {
     document.getElementById('radarBadge').innerHTML = `<i>FORECAST</i> <b>${esc(when)}</b><small>Computer forecast, not live radar · NWS HRRR model</small>`;
     radarTimer = i < show.length - 1 ? setTimeout(() => frame(i + 1), FC_STEP) : setTimeout(step, FC_HOLD);
   };
+  runFor(((show.length - 1) * FC_STEP + FC_HOLD) / 1000);
   frame(0);
 }
 function fcClear() { fcLayers.forEach(l => map.removeLayer(l)); fcLayers = []; mapEl.classList.remove('fc-show'); }
@@ -1012,7 +1016,6 @@ function drawWind(kind) {
   const t = winds.map(w => w.time).filter(Boolean).sort().pop();
   box.innerHTML = `<b>${gust ? 'Peak wind gusts, last hour' : 'Wind speeds at the county seats'}</b><span>mph · NWS airport &amp; weather stations, NOAA tide stations${t ? ' · as of ' + new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York'}) : ''}</span>`;
   box.classList.add('show');
-  document.getElementById('rotateInfo').textContent = gust ? 'Wind gusts' : 'Wind speeds';
 }
 function windShow(kind) {                  // 'speed' or 'gust', 30 seconds each
   camHide();
@@ -1025,8 +1028,7 @@ function windShow(kind) {                  // 'speed' or 'gust', 30 seconds each
   map.getPane('shieldPane').style.display = 'none';          // road signs and town names off while the wind numbers show
   mapEl.classList.add('wind-show');
   setTimeout(() => radarMode === 'wind' && windKind === kind && drawWind(kind), there ? 450 : 1700);       // once the zoom-out has landed
-  document.getElementById('rotateInfo').textContent = kind === 'gust' ? 'Wind gusts' : 'Wind speeds';
-  radarEndTimer = setTimeout(step, WIND_SECS);
+  radarEndTimer = setTimeout(step, WIND_SECS); runFor(WIND_SECS / 1000);
 }
 function windClear() { windLayer.clearLayers(); document.getElementById('windBox')?.classList.remove('show'); map.getPane('shieldPane').style.display = ''; mapEl.classList.remove('wind-show'); }
 
@@ -1587,7 +1589,7 @@ const FEED_SRC = new Set(['CHART', 'TomTom', 'HERE', 'Speeds']), FEED_TOUR_HOURS
 const oldFeed = i => FEED_SRC.has(i.source) && Date.now() / 1000 - (i.first_called || 0) > FEED_TOUR_HOURS * 3600;
 const wxKey = a => a.id || `${a.event}|${(a.counties || []).join()}|${a.where || ''}`;
 const isShow = it => ['radar', 'forecast', 'wind', 'gust', 'public', 'safety', 'latest'].includes(it.k);
-function lineUp(which) {
+function lineUp(which, peek) {            // peek: only looking, leave the left-overs alone
   const same = (a, b) => a.k === b.k && a.id === b.id;
   let head, rest;
   if (which === 'wx') {
@@ -1609,7 +1611,7 @@ function lineUp(which) {
               .map(i => ({k:'active', id:i.id, secs:ACTIVE_SECS}))];
   }
   const first = leftover[which].map(x => rest.find(y => same(x, y))).filter(Boolean);     // still there: these go first
-  leftover[which] = [];
+  if (!peek) leftover[which] = [];
   return [...head, ...first, ...rest.filter(x => !first.includes(x))];
 }
 function nextBlock() {
@@ -1733,6 +1735,34 @@ function step() {
   }
   overview();
 }
+const runFor = secs => { curSecs = secs; nextSwitchAt = Date.now() + secs * 1000; drawNext(); };
+// what comes next, in the header: "Next: Wind gusts in 0:24"
+const callName = i => i.phase === 'traffic' ? i.label : i.nature;
+function nameOf(it) {                     // '' when it's gone or has nothing to show, so it will be skipped
+  const x = {radar:'Radar', forecast:fcReady() ? 'Future radar' : '', wind:seatWinds().length ? 'Wind speeds' : '',
+             gust:winds.some(w => w.gust != null) ? 'Wind gusts' : ''}[it.k];
+  if (x !== undefined) return x;
+  if (it.k === 'alert') return (wxList.find(a => wxKey(a) === it.id) || {}).event || '';
+  if (it.k === 'public') return (t => t && t[0] + t.slice(1).toLowerCase().replace(/ [a-z]/g, c => c.toUpperCase()))((pubList.find(a => pubKey(a) === it.id) || {}).title || '');
+  if (it.k === 'road') return (r => !r ? '' : r.bb ? 'Bay Bridge' : r.kind === 'closure' ? 'Road closure' : 'Work zone')(roadList.find(r => r.id === it.id));
+  const i = incidents.find(i => i.id === it.id);
+  return !i ? '' : it.k === 'power' ? 'Power outage' : callName(i);
+}
+function nextName() {
+  const first = list => { for (const it of list) { const n = nameOf(it); if (n) return n; } return ''; };
+  const left = blockEnd - (pausedAt || nextSwitchAt);      // time this part will have left when the current one ends
+  const other = () => first(lineUp(block === 'wx' ? 'calls' : 'wx', true)) || 'Radar';
+  if (left <= 0) return other();
+  return first(queue) || (left > (block === 'wx' ? 60e3 : 15e3) && first(lineUp(block, true))) || other();
+}
+function drawNext() {
+  const el = document.getElementById('rotateInfo'), secs = Math.max(0, Math.round((nextSwitchAt - Date.now()) / 1000));
+  const [a, b] = el.children;
+  if (tornadoOn) { a.textContent = 'TORNADO WARNING'; b.textContent = ''; return; }
+  if (!nextSwitchAt) return;
+  a.textContent = 'Next: ' + nextName();
+  b.textContent = ` in ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+}
 function cut() {                          // something breaks in: remember what was playing, and stop the clock
   if (now) { queue.unshift(now); now = null; }
   if (!pausedAt) pausedAt = Date.now();
@@ -1744,10 +1774,7 @@ function schedule() {
   if (radarMode) return;                  // the radar and wind shows time themselves
   const hold = focusId && !showingArea ? ((newUntil.get(focusId) || 0) - Date.now()) / 1000 : 0;
   const secs = showingArea ? areaSecs : Math.max(Math.ceil(hold), focusId ? (now && now.secs) || cfg.rotate_10_plus || 30 : 15);
-  const info = document.getElementById('rotateInfo');
-  curSecs = secs;
-  info.textContent = tornadoOn ? 'TORNADO WARNING' : showingArea === 'road' ? `Roads · next in ${secs}s` : showingArea === 'public' ? `Alert · next in ${secs}s` : showingArea ? `Weather · next in ${secs}s` : `Next in ${secs}s`;
-  nextSwitchAt = Date.now() + secs * 1000;
+  runFor(secs);
   rotateTimer = setTimeout(step, secs * 1000);
 }
 
@@ -1826,6 +1853,7 @@ document.getElementById('list').addEventListener('click', e => {
 setInterval(() => {
   const [hms, ap] = new Date().toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', second:'2-digit', timeZone:'America/New_York'}).split(/\s/);
   document.getElementById('clock').innerHTML = hms.padStart(8, '_').replace(/[\d_]/g, d => `<i>${d === '_' ? '' : d}</i>`) + `<i class="ap">${ap || ''}</i>`;
+  drawNext();
   const p = document.getElementById('progress');
   const secs = curSecs;
   p.style.width = nextSwitchAt && secs ? (100 * (1 - (nextSwitchAt - Date.now()) / (secs * 1000))) + '%' : '0';
