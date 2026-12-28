@@ -474,7 +474,7 @@ function useCarto(key) {
 //   - big (512-pixel) images, a quarter as many; each is kept and used again for 10 minutes
 //   - the stream shows traffic on the wide map, at crashes and at closures and work zones, not at every call
 //   - a daily allowance, spread evenly over the day, that close-up views can't take below what the wide map needs
-// When TomTom refuses (out of credits) the free Maryland highway sensors take over by themselves, and TomTom is tried again
+// When TomTom refuses (out of credits) the free Maryland and Delaware highway speeds take over by themselves, and TomTom is tried again
 // every half hour.
 let ttFlow = null;
 function useTomTom(key) {
@@ -492,7 +492,7 @@ function useTomTom(key) {
   map.on('moveend', () => { const h = flowHere(); if (h !== here) { here = h; if (!flowDown && map.hasLayer(ttFlow)) ttFlow.redraw(); } });
   drawTraffic(lastCond?.speeds);
 }
-let flowDown = false, flowTriedAt = 0;         // TomTom is refusing: the Maryland sensors are on instead
+let flowDown = false, flowTriedAt = 0;         // TomTom is refusing: the Maryland and Delaware speeds are on instead
 const FLOW_KEEP = 600e3, FLOW_DAY = location.pathname.includes('/public/') ? 5000 : 800, FLOW_MAX = FLOW_DAY / 8, FLOW_SAVE = 60;
 const flowTiles = new Map();                   // url -> {at, blob address or a promise of one}
 const flowUse = (() => { try { const u = JSON.parse(localStorage.getItem('flowUse')); if (u && u.at <= Date.now() && u.left >= 0) return u; } catch (e) {} return {left:200, at:Date.now()}; })();
@@ -684,14 +684,43 @@ function stretch(s, D) {   // points along the road within D meters of the snapp
     return out; };
   return [...walk(-1).reverse(), c, ...walk(1)];
 }
-const flowLegend = tt => ['#3ddc84', '#ffd23f', '#ff3b3b'].map((c, k) => `<div><i style="background:${c}"></i>${
-  (tt ? ['Traffic moving', 'Slower than normal', 'Heavy traffic'] : ['MD highways: 50+ mph', '30 to 49 mph', 'Under 30 mph'])[k]}</div>`).join('');
+const flowLegend = who => (who === 'tt' ? '' : `<div style="font-weight:600">${who} highways</div>`) + ['#3ddc84', '#ffd23f', '#ff3b3b'].map((c, k) => `<div><i style="background:${c}"></i>${
+  (who === 'tt' ? ['Traffic moving', 'Slower than normal', 'Heavy traffic'] : ['Traffic moving', 'Slower', 'Very slow'])[k]}</div>`).join('');
+// Delaware's roads, from DelDOT's public travel-time feed: 600+ stretches, each with its speed now, its normal speed and
+// DelDOT's own 1-to-6 rating (1 and 2 moving, 3 and 4 slower, 5 and up very slow). Read by the page itself, every 3 minutes
+// and only while the sensors are standing in for TomTom. Stretches with no good reading, or one over 30 minutes old, are left out.
+const DE_URL = 'https://tmc.deldot.gov/json/traveltime-combined.json';
+let deRoads = {at:0, green:[], yellow:[], red:[], n:0};
+async function deLoad() {
+  if ((ttFlow && !flowDown) || Date.now() - deLoad.at < 170e3) return;
+  deLoad.at = Date.now();
+  try {
+    const r = await fetch(DE_URL); if (!r.ok) throw 0;
+    const got = {at:Date.now(), green:[], yellow:[], red:[], n:0};
+    for (const f of (await r.json()).features || []) {
+      const p = f.properties || {}, q = (p.travelTime || {}).reliability || {}, g = f.geometry || {};
+      if (!(q.level >= 1) || q.error || g.type !== 'LineString' || !(Date.now() - (p.timestamp || {}).ms < 1800e3)) continue;
+      got[q.level >= 5 ? 'red' : q.level >= 3 ? 'yellow' : 'green'].push(g.coordinates.map(([lo, la]) => [la, lo])); got.n++;
+    }
+    if (got.n) deRoads = got;
+  } catch (e) {}
+  drawTraffic(lastCond?.speeds);
+}
+deLoad.at = 0;
+setInterval(deLoad, 30e3);
 function drawTraffic(speeds) {
   trafficLayer.clearLayers();
   const lg = document.getElementById('flowLegend'), own = !ttFlow || flowDown;
-  const key = !own ? 'tt' : (speeds || []).length ? 'md' : '';            // the legend says what's really on the map, or nothing
-  if (lg && lg.dataset.k !== key) { lg.dataset.k = key; lg.innerHTML = key ? flowLegend(key === 'tt') : ''; }
+  if (own) deLoad();
+  const de = own && deRoads.n && Date.now() - deRoads.at < 1800e3, md = own && (speeds || []).length;
+  const key = !own ? 'tt' : [md ? 'MD' : '', de ? 'DE' : ''].filter(Boolean).join(' & ');       // the legend says what's really on the map, or nothing
+  if (lg && lg.dataset.k !== key) { lg.dataset.k = key; lg.innerHTML = key ? flowLegend(key) : ''; }
   if (!own) return;   // TomTom already colors every road
+  if (de) {           // both directions of a road lie almost on top of each other: the slower one is drawn last, on top
+    L.polyline([...deRoads.green, ...deRoads.yellow, ...deRoads.red], {pane:'trafficPane', color:'#07111d', weight:6, opacity:.7, lineCap:'round', interactive:false}).addTo(trafficLayer);
+    for (const k of ['green', 'yellow', 'red']) if (deRoads[k].length)
+      L.polyline(deRoads[k], {pane:'trafficPane', color:TCOL[k], weight:k === 'green' ? 3 : 4.5, opacity:.95, lineCap:'round', interactive:false}).addTo(trafficLayer);
+  }
   for (const s of speeds || []) {
     const hit = snap(s.lat, s.lon); if (!hit || !TCOL[s.level]) continue;
     const line = stretch(hit, 2200);
