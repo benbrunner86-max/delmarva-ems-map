@@ -161,9 +161,8 @@ ai:
 # ---------------------------------------------------------------
 map:
   zoom_radius_miles: 5
-  rotate_2_to_5: 60          # 2–5 active incidents
-  rotate_6_to_9: 45          # 6–9 (you didn't specify — change if you like)
-  rotate_10_plus: 30         # 10 or more
+  # The rotation: 5 minutes of weather (radar, forecast, winds, gusts, alerts), then 10 minutes of calls and roads
+  rotate_10_plus: 30         # seconds on each of the 10 latest calls
   clear_after_under_control: 30
   clear_after_traffic_impact: 180
   # EMS often never says "under control" on the air. Incidents with no new radio
