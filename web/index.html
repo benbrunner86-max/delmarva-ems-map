@@ -194,7 +194,7 @@ html.fit169 #cam p{font-size:15px}
 .wind b{font:800 23px/1 Outfit,sans-serif}
 .wind span{display:block;font:700 10.5px/1.15 Outfit,sans-serif}
 .wind em{display:block;font:600 10.5px/1.15 Inter,sans-serif;font-style:normal;color:#e8f1fa}
-#map.wind-show .lbl,#map.wind-show .cty{display:none}   /* town and county names off while the wind numbers show */
+#map.wind-show .lbl,#map.wind-show .leaflet-map-pane .cty{display:none}   /* town and county names off while the wind numbers show */
 .wind b small{font:800 14px/1 Outfit,sans-serif;margin-right:2px}
 .wind.bare{color:#fff;background:none;border:0;padding:0;text-shadow:0 0 3px #000,0 0 6px #000,0 1px 2px #000}
 #windBox{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:900;background:#0b1726e6;border:1px solid var(--line);border-radius:10px;padding:8px 16px;text-align:center;display:none;pointer-events:none}
@@ -204,9 +204,9 @@ html.fit169 #cam p{font-size:15px}
 .shield{position:absolute;transform:translate(-50%,-50%);filter:drop-shadow(0 1px 2px #000a);line-height:0}
 .shield.st{transform:translate(-50%,-50%) scale(var(--shs,1))}
 /* radar loop and wind maps (whole peninsula): call pins at about half size */
-#map.radar-show .pin,#map.wind-show .pin,#map.radar-show .shield,#map.wind-show .shield{display:none}   /* no call pins or road signs during the radar loop and wind maps */
+#map.radar-show .leaflet-map-pane .pin,#map.wind-show .leaflet-map-pane .pin,#map.radar-show .leaflet-map-pane .shield,#map.wind-show .leaflet-map-pane .shield{display:none}   /* no call pins or road signs during the radar loop and wind maps */
 /* radar loop (whole peninsula): every sign at half its usual size */
-#map.radar-show .shield{transform:translate(-50%,-50%) scale(.5)}
+#map.radar-show .leaflet-map-pane .shield{transform:translate(-50%,-50%) scale(.5)}
 #map.radar-show .shield.st{transform:translate(-50%,-50%) scale(calc(var(--shs,1) * .5))}
 .rt::before{display:none}
 .leaflet-control-attribution{background:#0b1726cc!important;color:var(--dim)!important;max-width:46%;font-size:10px;line-height:1.35;text-align:right;border-radius:6px 0 0 0}
@@ -276,6 +276,11 @@ html.fit169 #temps b{font-size:23px}
 .legend i.radar{width:40px;height:7px;background:linear-gradient(90deg,#04e9e7,#019ff4,#02fd02,#01c501,#fdf802,#fd9500,#fd0000,#bc0000,#f800fd)}
 .radarBadge{display:none;background:#0b1726ee;border:1px solid var(--line);border-radius:8px;padding:6px 12px;color:var(--ink);font:600 15px Outfit,sans-serif}
 .radarBadge b{color:#7fd4ff}
+#map.wx-show:not(.tor-close) .leaflet-map-pane .pin,#map.wx-show:not(.tor-close) .leaflet-map-pane .shield,#map.wx-show:not(.tor-close) .leaflet-map-pane .rw,#map.wx-show:not(.tor-close) .leaflet-map-pane .pw,#map.wx-show:not(.tor-close) .leaflet-map-pane .rt,
+#map.wx-show .leaflet-traffic-pane{display:none}
+#map .leaflet-alert-pane{transition:opacity .4s}
+#map.wx-show .leaflet-alert-pane{opacity:.22}
+#map.tor-close .leaflet-focus-pane path{fill-opacity:0 !important}
 #map.no-tint .leaflet-alert-pane path,#map.tor-close .leaflet-alert-pane path{fill-opacity:0 !important}
 #map.radar-show .radarBadge,#map.tor-show .radarBadge{display:block}
 #map .leaflet-namesPane-pane,#map .leaflet-names-pane{filter:brightness(2.4) drop-shadow(0 0 1px #000) drop-shadow(0 0 2px #000)}
@@ -287,7 +292,7 @@ html.fit169 #temps b{font-size:23px}
 #map.radar-show path.cty-line,#map.wind-show path.cty-line{stroke:#fff;stroke-opacity:.9;stroke-width:1.6px}   /* white peninsula and county outlines during radar and wind maps */
 /* radar loop and wind maps: nothing else on the map but the radar or the wind numbers (and town names during radar) */
 #map.radar-show .leaflet-popup,#map.wind-show .leaflet-popup,#map.radar-show .leaflet-tooltip,#map.wind-show .leaflet-tooltip,
-#map.radar-show .rw,#map.wind-show .rw,#map.radar-show .cty,#map.radar-show .pw,#map.wind-show .pw{display:none}
+#map.radar-show .leaflet-map-pane .rw,#map.wind-show .leaflet-map-pane .rw,#map.radar-show .leaflet-map-pane .cty,#map.radar-show .leaflet-map-pane .pw,#map.wind-show .leaflet-map-pane .pw{display:none}
 /* map labels */
 .lbl{white-space:nowrap;pointer-events:none;transform:translate(-50%,-50%);text-shadow:0 0 3px #000,0 0 6px #000}
 .lbl.town{color:#f1f6fb;font:600 12px Inter,sans-serif}
@@ -298,6 +303,7 @@ html.fit169 #temps b{font-size:23px}
 .lbl.bridge{color:#ffcf99;font:600 11px Inter,sans-serif}
 .lbl.bridge::before{content:"";display:inline-block;width:12px;height:4px;border:2px solid #ffcf99;border-width:2px 0;margin-right:4px;vertical-align:1px}
 #map.z-low .lbl.minor,#map.z-low .lbl.bridge{display:none}
+#map.wx-show:not(.tor-close) .lbl.minor,#map.wx-show:not(.tor-close) .lbl.bridge{display:none}
 #map.z-mid .lbl.minor,#map.z-low .lbl.minor{display:none}
 .rw{width:18px;height:18px;transform:translate(-50%,-50%);border-radius:4px;display:flex;align-items:center;justify-content:center;font:800 11px Inter,sans-serif;box-shadow:0 0 0 2px #0b1726}
 .rw.work{background:#ff8c1a;color:#1a0d00;border-radius:3px 3px 9px 9px}
@@ -487,6 +493,8 @@ map.createPane('radarPane').style.zIndex = 405;
 map.getPane('radarPane').style.pointerEvents = 'none';
 map.createPane('alertPane').style.zIndex = 410;
 map.createPane('trafficPane').style.zIndex = 420;
+map.createPane('focusPane').style.zIndex = 425;         // the one alert being shown, over the faded others
+map.getPane('focusPane').style.pointerEvents = 'none';
 map.createPane('labelPane').style.zIndex = 450;
 map.createPane('namesPane').style.zIndex = 440;         // street names over the radar, for tornado warnings
 map.getPane('namesPane').style.pointerEvents = 'none';
@@ -698,14 +706,15 @@ function drawSharedLines(alerts, layer) {
       dashArray:`${DASH} ${DASH * (cs.length - 1)}`, dashOffset:String(-DASH * i)}).addTo(layer));
 }
 const DASH = 14;
-function drawAlertShapes(a, layer) {
+function drawAlertShapes(a, layer, pane = 'alertPane') {
     const c = wxColor(a);
     const adv = a.kind === 'advisory';
-    const style = {pane:'alertPane', color:c, weight:a.kind === 'warning' ? 2.5 : adv ? 1.5 : 2, fillColor:c,
+    const style = {pane, color:c, weight:a.kind === 'warning' ? 2.5 : adv ? 1.5 : 2, fillColor:c,
                    opacity:adv ? .75 : 1, fillOpacity:a.kind === 'warning' ? .22 : adv ? .06 : .12,
                    dashArray:a.kind === 'watch' ? '6 4' : adv ? '2 5' : null};
+    if (pane === 'focusPane') Object.assign(style, {weight:3, opacity:1, fillOpacity:.24});      // the one being shown stands out
     if (a.event === 'Coastal Flood Warning') {   // dark edge under the line so it reads over radar greens
-      const halo = {pane:'alertPane', color:'#062019', weight:6, opacity:.8, fill:false};
+      const halo = {pane, color:'#062019', weight:6, opacity:.8, fill:false};
       for (const g of a.shapes || []) L.geoJSON(g, {style:() => halo, interactive:false}).addTo(layer);
       for (const rings of a.rings || []) L.polygon(rings, {...halo, interactive:false}).addTo(layer);
     }
@@ -957,7 +966,7 @@ function forecastShow() {
   frame(0);
 }
 function fcClear() { fcLayers.forEach(l => map.removeLayer(l)); fcLayers = []; mapEl.classList.remove('fc-show'); }
-setTimeout(fcLoad, 20e3); setInterval(fcLoad, 10 * 60e3);
+setTimeout(fcLoad, 2e3); setInterval(fcLoad, 10 * 60e3);     // right away, to be ready when the first radar loop ends
 
 // ---------- wind maps ----------
 // In their turn (see the rotation) the map pulls back to the whole peninsula for 30 seconds of reported wind speeds,
@@ -1509,11 +1518,12 @@ function fitCard() {
   const set = (max, off) => { const ap = p.options.autoPan; Object.assign(p.options, {maxWidth:max, offset:off, autoPan:false}); p.update(); p.options.autoPan = ap; };
   wrap.style.transform = ''; wrap.style.transformOrigin = '50% 100%'; tip.style.visibility = '';
   set(p.base.max, p.base.off);
-  for (let w = p.base.max; wrap.offsetHeight > H * .7 && w < 560 && w + 80 < W; ) { w += 80; set(w, p.base.off); }
+  for (let w = p.base.max; wrap.offsetHeight > H * (p.options.dock ? 1 : .7) && w < 560 && w + 80 < W; ) { w += 80; set(w, p.base.off); }
   const k = Math.min(1, W / wrap.offsetWidth, H / wrap.offsetHeight);
   if (k < 1) wrap.style.transform = `scale(${k.toFixed(3)})`;
   const r = wrap.getBoundingClientRect(), x0 = r.left - m.left, y0 = r.top - m.top;
-  const dx = Math.max(box.l - x0, 0) + Math.min(box.r - (x0 + r.width), 0), dy = Math.max(box.t - y0, 0) + Math.min(box.b - (y0 + r.height), 0);
+  let dx = Math.max(box.l - x0, 0) + Math.min(box.r - (x0 + r.width), 0), dy = Math.max(box.t - y0, 0) + Math.min(box.b - (y0 + r.height), 0);
+  if (p.options.dock) { dx = box.r - (x0 + r.width); dy = box.t + Math.max(0, Math.min(90, H - r.height)) - y0; }
   if (onPin) {
     if (m.width > 700 && !cardSlid && !moving && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) { cardSlid = true; map.panBy([-dx, -dy], {duration:.4}); }
   } else if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
@@ -1576,8 +1586,8 @@ function showArea(which) {
   const tor = a.event === 'Tornado Warning';
   showingArea = minor ? 'minor' : 'warn'; areaSecs = EXTRA_SECS;
   flashLayer.clearLayers();
+  drawAlertShapes(a, flashLayer, 'focusPane');
   if (minor) {                         // list it in the crawl and legend for a couple of minutes
-    drawAlertShapes(a, flashLayer);
     const was = minorWindow(); minorUntil = Math.max(minorUntil, Date.now() + 120e3);
     if (!was && lastCond) { drawAlerts(lastCond.alerts); drawCrawl(lastCond); }
     clearTimeout(showArea.t);
@@ -1585,9 +1595,11 @@ function showArea(which) {
   }
   if (ring) { map.removeLayer(ring); ring = null; }
   map.closePopup();
-  map.flyToBounds(b, {duration:1.4, padding:[40, 40], paddingTopLeft:[40, 150], maxZoom:tor ? 13 : 11});
+  const dock = !tor && mapEl.clientWidth > 700;              // the card goes to the right, the area in the clear beside it
+  map.flyToBounds(b, dock ? {duration:1.4, paddingTopLeft:[225, 30], paddingBottomRight:[445, 30], maxZoom:11}
+                          : {duration:1.4, padding:[40, 40], paddingTopLeft:[40, 150], maxZoom:tor ? 13 : 11});
   const kind = {warning:'Warning', watch:'Watch', advisory:a.event === 'Air Quality Alert' ? 'Alert' : 'Advisory'}[a.kind] || '';
-  areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:280, className:'areaPop'}).setLatLng(tor ? [b.getNorth(), b.getCenter().lng] : b.getCenter())
+  areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:280, className:'areaPop', dock}).setLatLng(tor ? [b.getNorth(), b.getCenter().lng] : b.getCenter())
     .setContent(`<h3><span class="wxchip" style="background:${wxColor(a)};color:${inkOn(wxColor(a))}">${esc(a.event)}</span></h3>
       <div class="where">${esc(wxWhere(a))}</div>
       ${a.ends ? `<div class="meta">${kind} in effect until ${esc(fmtEnd(a.ends))}</div>` : ''}
@@ -1765,7 +1777,11 @@ function step() {
   overview();
 }
 // zoomed in to a call or a road, an alert's shading would tint the whole screen: just its outline then
-const outlinesOnly = () => mapEl.classList.toggle('no-tint', !radarMode && (showingArea === 'road' || (!showingArea && !!focusId)));
+// while a weather alert or a public safety alert is up: no call pins, road signs or traffic, and the other alerts fade back
+const outlinesOnly = () => {
+  mapEl.classList.toggle('no-tint', !radarMode && (showingArea === 'road' || (!showingArea && !!focusId)));
+  mapEl.classList.toggle('wx-show', !radarMode && ['warn', 'minor', 'public'].includes(showingArea));
+};
 const runFor = secs => { outlinesOnly(); curSecs = secs; nextSwitchAt = Date.now() + secs * 1000; drawNext(); };
 // what comes next, in the header: "Next: Wind gusts in 0:24"
 function nameOf(it) {                     // '' when it's gone or has nothing to show, so it will be skipped
@@ -1845,7 +1861,7 @@ function apply(snapshot, newFocus) {
     setTimeout(render, NEW_HOLD * 1000 + 50);                    // stop the flash
     if (!tornadoOn) return focus(nf.id, true);                 // during a tornado warning it only goes on the board
   }
-  if (firstLoad) { render(); return step(); }                      // the rotation starts with the first list of calls
+  if (firstLoad) { render(); setTimeout(step, condLoads ? 0 : 3000); return; }     // start once the weather is in too, so its alerts are in the first round
   if (focusId && !incidents.some(i => i.id === focusId)) {         // the call on screen was taken off the map
     const onScreen = !radarMode && !showingArea;
     focusId = null;
