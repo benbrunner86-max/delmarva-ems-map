@@ -1737,7 +1737,6 @@ function step() {
 }
 const runFor = secs => { curSecs = secs; nextSwitchAt = Date.now() + secs * 1000; drawNext(); };
 // what comes next, in the header: "Next: Wind gusts in 0:24"
-const callName = i => i.phase === 'traffic' ? i.label : i.nature;
 function nameOf(it) {                     // '' when it's gone or has nothing to show, so it will be skipped
   const x = {radar:'Radar', forecast:fcReady() ? 'Future radar' : '', wind:seatWinds().length ? 'Wind speeds' : '',
              gust:winds.some(w => w.gust != null) ? 'Wind gusts' : ''}[it.k];
@@ -1746,21 +1745,34 @@ function nameOf(it) {                     // '' when it's gone or has nothing to
   if (it.k === 'public') return (t => t && t[0] + t.slice(1).toLowerCase().replace(/ [a-z]/g, c => c.toUpperCase()))((pubList.find(a => pubKey(a) === it.id) || {}).title || '');
   if (it.k === 'road') return (r => !r ? '' : r.bb ? 'Bay Bridge' : r.kind === 'closure' ? 'Road closure' : 'Work zone')(roadList.find(r => r.id === it.id));
   const i = incidents.find(i => i.id === it.id);
-  return !i ? '' : it.k === 'power' ? 'Power outage' : callName(i);
+  return !i ? '' : it.k === 'power' ? 'Power outage' : it.k === 'safety' ? 'Public safety alert' : 'Latest incidents';
 }
-function nextName() {
-  const first = list => { for (const it of list) { const n = nameOf(it); if (n) return n; } return ''; };
-  const left = blockEnd - (pausedAt || nextSwitchAt);      // time this part will have left when the current one ends
-  const other = () => first(lineUp(block === 'wx' ? 'calls' : 'wx', true)) || 'Radar';
-  if (left <= 0) return other();
-  return first(queue) || (left > (block === 'wx' ? 60e3 : 15e3) && first(lineUp(block, true))) || other();
+// What's next and when. The calls count as one item, "Latest incidents": while they play, this looks past them to
+// whatever follows, and the countdown runs to the end of the whole group.
+const isCall = it => it && (it.k === 'latest' || it.k === 'active');
+function nextUp() {
+  const end = blockEnd + (pausedAt ? Date.now() - pausedAt : 0) + (pausedAt ? nextSwitchAt - Date.now() : 0);   // a break-in stops the clock
+  const skip = isCall(now), other = () => (lineUp(block === 'wx' ? 'calls' : 'wx', true).map(nameOf).find(Boolean) || 'Radar');
+  let at = nextSwitchAt, list = queue;
+  for (let pass = 0; pass < 4; pass++) {
+    for (const it of list) {
+      if (at >= end) return {name:other(), at};
+      const name = nameOf(it);
+      if (!name) continue;
+      if (!(skip && isCall(it))) return {name, at};
+      at += (it.secs || EXTRA_SECS) * 1000;
+    }
+    if (end - at <= (block === 'wx' ? 60e3 : 15e3)) break;
+    list = lineUp(block, true);
+  }
+  return {name:other(), at};
 }
 function drawNext() {
-  const el = document.getElementById('rotateInfo'), secs = Math.max(0, Math.round((nextSwitchAt - Date.now()) / 1000));
-  const [a, b] = el.children;
+  const [a, b] = document.getElementById('rotateInfo').children;
   if (tornadoOn) { a.textContent = 'TORNADO WARNING'; b.textContent = ''; return; }
   if (!nextSwitchAt) return;
-  a.textContent = 'Next: ' + nextName();
+  const n = nextUp(), secs = Math.max(0, Math.round((n.at - Date.now()) / 1000));
+  a.textContent = 'Next: ' + n.name;
   b.textContent = ` in ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
 }
 function cut() {                          // something breaks in: remember what was playing, and stop the clock
