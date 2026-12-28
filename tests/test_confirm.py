@@ -3,7 +3,7 @@ import pytest, run
 import scanmap.incidents as I
 from scanmap.feeds import Report
 
-T = time.time() - 600
+T = time.time() - 3600       # an hour ago, so "T + 25 minutes" is still in the past
 class Geo:
     async def locate(self, street, town, county): return {"lat": 38.32 if town == "Berlin" else 38.17, "lon": -75.21, "precision": "street" if street else "town", "town": town, "county": county}
 async def cb(*a, **k): pass

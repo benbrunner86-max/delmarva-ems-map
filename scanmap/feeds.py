@@ -47,6 +47,15 @@ class Report:
     closed: bool = False     # CHART: event closed
     fields: dict | None = None   # structured call data (call-for-service pages)
 
+    def __post_init__(self):
+        # a call can't have come in later than now: some agencies' clocks run a few minutes fast
+        now = time.time()
+        if self.posted_at and self.posted_at > now:
+            if self.posted_at > now + 60:
+                log.info("%s: time was %.0f min ahead of ours, using now (%s)", self.author,
+                         (self.posted_at - now) / 60, self.text[:60])
+            self.posted_at = now
+
 
 def _facts(r) -> dict:
     return {k: v for k, v in (r.fields or {}).items() if k != "lanes_changed"}
