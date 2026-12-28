@@ -1222,7 +1222,8 @@ function skyTick() { drawMoon(); drawSun(); }
 skyTick(); document.getElementById('sky').hidden = false;
 drawTide(); setInterval(skyTick, 60e3); setInterval(drawTide, 8e3);
 
-const TOR_TEST = location.hash === '#tornado-test' && {id:'tor-test', event:'Tornado Warning', kind:'warning', counties:['TEST ONLY, Talbot'], where:'', marine:false,
+// never on the stream's own page (/public/...), whatever its address says
+const TOR_TEST = location.hash === '#tornado-test' && !location.pathname.includes('/public/') && {id:'tor-test', event:'Tornado Warning', kind:'warning', counties:['TEST ONLY, Talbot'], where:'', marine:false,
   headline:'TEST ONLY, not a real warning', ends:new Date(Date.now() + 30 * 60e3).toISOString(),
   track:{at:Date.now() / 1000 - 120, lat:38.755, lon:-76.10, toward:60, mph:30},
   shapes:[{type:'Polygon', coordinates:[[[-76.19,38.72],[-76.13,38.66],[-75.86,38.80],[-75.90,38.93],[-76.05,38.86],[-76.19,38.72]]]}]};
