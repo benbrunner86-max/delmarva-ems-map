@@ -111,8 +111,8 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 #list .st{font-size:10px;font-weight:600;margin-left:6px;color:var(--dim)}
 #list .st.live{color:var(--ok)}
 #list button.cleared b{color:var(--dim)}
-#list{list-style:none;margin:0;padding:0 8px 8px;overflow-y:auto;flex:1}
-#list li{margin:0}
+#list{list-style:none;margin:0;padding:0 8px;overflow-y:auto;flex:1;scroll-snap-type:y mandatory}
+#list li{margin:0;scroll-snap-align:start}
 #list button{display:block;width:100%;text-align:left;background:none;border:0;border-left:3px solid transparent;border-radius:5px;padding:5px 8px 5px 10px;line-height:1.3}
 #list button:hover{background:#ffffff0d}
 #list button.on{background:#4fb3e81f;border-left-color:var(--sky)}
@@ -122,9 +122,12 @@ aside h2 small{font-weight:400;font-size:12px;margin-left:4px}
 #list b .alarm{font-size:10px;margin-left:6px}
 #list small{display:block;color:var(--dim);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .empty{color:var(--dim);padding:8px 16px;font-size:14px}
-#cam{display:none;margin:0 8px 8px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#000;flex:none}
+#cam{display:none;margin:auto 8px 8px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#000;flex:none}
 #cam.on{display:block}
-#cam video{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#000}
+#cam .vids{position:relative;width:100%;aspect-ratio:16/9;background:#000}
+#cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0}
+#cam video.show{opacity:1}
+#cam em{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:13px;color:var(--dim)}
 #cam p{margin:0;padding:5px 9px;font-size:12px;color:var(--dim);background:var(--bg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #cam p b{color:var(--ink);font-weight:600}
 html.fit169 #cam p{font-size:15px}
@@ -218,7 +221,7 @@ html.fit169 #cam p{font-size:15px}
   <aside>
     <h2>Calls in the last 24 hours <small id="newestNote">newest first</small></h2>
     <ul id="list"></ul>
-    <div id="cam"><video muted playsinline autoplay></video><p><b>Traffic camera</b> · <span></span></p></div>
+    <div id="cam"><div class="vids"><em>Connecting to the camera…</em></div><p><b>Traffic camera</b> · <span></span></p></div>
     <div class="empty" id="emptyMsg">No calls in the last 24 hours. Showing all of Delmarva.</div>
     <div id="demo">
       <p>Demo mode: sample calls, not real dispatch traffic.</p>
@@ -1610,6 +1613,7 @@ function render() {
   document.getElementById('list').innerHTML = incidents.map(i => `<li><button data-id="${esc(i.id)}" class="${i.id === focusId ? 'on' : ''}${i.phase === 'cleared' ? ' cleared' : ''}${(newUntil.get(i.id) || 0) > Date.now() ? ' newcall' : ''}">
       <b>${esc(i.phase === 'traffic' ? i.label : i.nature)}${i.phase === 'traffic' ? '' : alarmTag(i)}${srcTag(i)}${stTag(i)}</b>
       <small>${esc(i.first_called_local)} · ${esc(i.town)}, ${esc(i.county)}${listLoc(i) ? ' · ' + esc(listLoc(i)) : ''}</small></button></li>`).join('');
+  fitList();
 }
 
 // ---- after an update to this page on the server, the 24/7 stream picks it up by itself: a tiny check every minute (only
@@ -1636,35 +1640,89 @@ function reloadIfUp() { pageMark().then(m => { if (m !== null) location.reload()
   setTimeout(check, 5e3); setInterval(check, 60e3);
 })();
 
-// ---- traffic camera under the call list: the nearest public camera, only if within a mile of the call
-let cams = [], camHls = null, camFor = null;
-const camBox = document.getElementById('cam'), camVid = camBox.querySelector('video');
-function camHide() {
-  camFor = null; camBox.classList.remove('on');
-  if (camHls) { camHls.destroy(); camHls = null; }
-  camVid.removeAttribute('src'); try { camVid.load(); } catch (e) {}
+// ---- public camera under the call list: the nearest one to whatever the map is showing (calls, roads, outages, each county's
+// traffic, and the storm in a tornado warning), up to 30 miles away; none during the weather segment. One that won't play is
+// passed over for the next nearest for 10 minutes. The camera for the next stop is opened early, so it's ready in time.
+const CAM_MI = 30;
+let cams = [], camNow = null, camNext = null;
+const camBox = document.getElementById('cam'), camVids = camBox.querySelector('.vids'), camPool = new Map(), camBad = new Map();
+const camTitle = t => String(t || '').replace(/\bRwis\b ?/i, '').replace(/\b(Us|Md|De|Va|Nj|Sr|I)([ -])(\d+)/g, (_, a, b, n) => (a.toUpperCase() === 'I' ? 'I-' : a.toUpperCase() + ' ') + n)
+  .replace(/\bUs(\d+)/g, 'US $1').replace(/\b(At|Of|To|Near|And|Before|Past)\b/g, w => w.toLowerCase()).replace(/\s*\(C\d+\)|\s+Mp [\d.]+|\s+Twr\b/gi, '').replace(/\bBus\b/, 'Business').trim();
+function camPick(p) {                      // {lat, lon, inside: a county's outline, to look there first} -> the camera to use
+  if (!p || p.lat == null) return null;
+  const list = cams.filter(c => Date.now() - (camBad.get(c.hls) || 0) > 600e3).map(c => ({c, mi:wayTo([p.lat, p.lon], [c.lat, c.lon]).mi}))
+    .filter(x => x.mi <= CAM_MI).sort((a, b) => a.mi - b.mi);
+  return (p.inside && list.find(x => inAlert({rings:p.inside}, x.c.lat, x.c.lon))) || list[0] || null;
 }
-function camShow(i) {
-  if (!i || i.lat == null) return camHide();
-  const here = L.latLng(i.lat, i.lon);
-  let best = null, bestD = Infinity;
-  for (const c of cams) { const d = here.distanceTo([c.lat, c.lon]); if (d < bestD) { best = c; bestD = d; } }
-  if (!best || bestD > MI) return camHide();
-  const mi = bestD / MI;
-  camBox.querySelector('span').textContent = `${best.title} · ${mi < 0.1 ? 'at the scene' : mi.toFixed(1) + ' mi away'} · ${best.src}`;
-  if (camFor === best.hls) return;
-  camHide(); camFor = best.hls;
-  const fail = () => { if (camFor === best.hls) camHide(); };
+function camClose(url) { const x = camPool.get(url); if (!x) return; camPool.delete(url); clearTimeout(x.t); try { x.hls?.destroy(); } catch (e) {} x.v.removeAttribute('src'); x.v.remove(); }
+function camOpen(url) {
+  if (camPool.has(url)) return;
+  const v = document.createElement('video'), x = {v}; v.muted = true; v.playsInline = true; camPool.set(url, x); camVids.append(v);
+  const fail = () => { if (camPool.get(url) !== x) return; camBad.set(url, Date.now()); camClose(url); if (camNow && camNow.url === url) camShow(camNow.p); };
+  x.t = setTimeout(fail, 9000);
+  v.addEventListener('playing', () => { clearTimeout(x.t); x.ready = true; camDraw(); });
   if (window.Hls && Hls.isSupported()) {
-    camHls = new Hls({liveSyncDurationCount:2, maxBufferLength:10});
-    camHls.on(Hls.Events.MANIFEST_PARSED, () => { camBox.classList.add('on'); camVid.play().catch(() => {}); });
-    camHls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) fail(); });
-    camHls.loadSource(best.hls); camHls.attachMedia(camVid);
-  } else if (camVid.canPlayType('application/vnd.apple.mpegurl')) {
-    camVid.src = best.hls; camVid.onloadedmetadata = () => { camBox.classList.add('on'); camVid.play().catch(() => {}); };
-    camVid.onerror = fail;
-  }
+    x.hls = new Hls({liveSyncDurationCount:2, maxBufferLength:10});
+    x.hls.on(Hls.Events.MANIFEST_PARSED, () => v.play().catch(() => {}));
+    x.hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) fail(); });
+    x.hls.loadSource(url); x.hls.attachMedia(v);
+  } else if (v.canPlayType('application/vnd.apple.mpegurl')) { v.src = url; v.onerror = fail; v.play().catch(() => {}); }
+  else fail();
 }
+function camDraw() { for (const [u, x] of camPool) x.v.classList.toggle('show', !!x.ready && !!camNow && camNow.url === u); }
+function camTrim() { for (const u of [...camPool.keys()]) if (u !== camNow?.url && u !== camNext) camClose(u); }
+function camHide() { camNow = camNext = null; camTrim(); camBox.classList.remove('on'); fitList(); }
+function camShow(p) {
+  const x = camPick(p);
+  if (!x) return camHide();
+  camNow = {url:x.c.hls, p}; camNext = null;
+  camBox.querySelector('p span').textContent = `${camTitle(x.c.title)} · ${p.area ? p.area(x) : x.mi < 0.1 ? 'at the scene' : (x.mi < 10 ? x.mi.toFixed(1) : Math.round(x.mi)) + ' mi away'} · ${x.c.src}`;
+  camOpen(x.c.hls); camDraw(); camTrim();
+  camBox.classList.add('on'); fitList();
+  clearTimeout(camShow.t);
+  camShow.t = setTimeout(() => {           // the next stop's camera, once this one has settled
+    const y = camNow && camPick(camSpot(queue[0]));
+    if (y && y.c.hls !== camNow.url) { camNext = y.c.hls; camOpen(camNext); }
+  }, 3500);
+}
+const midOf = rings => { const b = L.latLngBounds(rings.flat()).getCenter(); return {lat:b.lat, lon:b.lng}; };
+function countySpot(c) {                   // its worst slow spot, or else the middle of the county
+  const t = countyTraffic(c), at = t.toldAt[0] || (t.red.find(x => x.at) || t.yellow.find(x => x.at) || {}).at, name = c.n.replace(' (DE)', '');
+  if (at) return {lat:at[0], lon:at[1], area:x => x.mi < 0.3 ? 'at the slow spot' : `${x.mi < 10 ? x.mi.toFixed(1) : Math.round(x.mi)} mi from the slow spot`};
+  return {...midOf(c.r), inside:c.r, area:x => inAlert({rings:c.r}, x.c.lat, x.c.lon) ? `${name} County` : `nearest to ${name} County`};
+}
+function camSpot(it) {                     // where a stop in the rotation is; null: no camera for it
+  if (!it) return null;
+  if (it.k === 'county') { const c = countiesNS().find(c => c.n === it.id); return c ? countySpot(c) : null; }
+  if (it.k === 'road') return roadList.find(r => r.id === it.id) || null;
+  if (it.k === 'public') return publicSpot(pubList.find(a => pubKey(a) === it.id));
+  return ['radar', 'forecast', 'wind', 'gust', 'alert'].includes(it.k) ? null : incidents.find(i => i.id === it.id) || null;
+}
+function publicSpot(a) {                   // an AMBER, Silver... alert: the middle of its area, when it names a county here
+  const text = a ? `${(a.counties || []).join(' ')} ${a.where || ''} ${a.text || ''}` : '';
+  const c = a && countiesNS().find(c => new RegExp(`\\b${c.n.replace(/ \(DE\)/, '').replace(/'/g, ".?")}( County|\\b)`, 'i').test(text));
+  return c ? {...midOf(c.r), inside:c.r, area:() => `${c.n.replace(' (DE)', '')} County`} : null;
+}
+function tornadoSpot(a) {                  // the storm's estimated position now, or the middle of the warned area
+  const t = a.track;
+  if (t && Date.now() / 1000 - t.at < 5400) { const p = stormAt(t, Date.now()); return {lat:p[0], lon:p[1], area:x => `${x.mi < 10 ? x.mi.toFixed(1) : Math.round(x.mi)} mi from the storm's estimated position`}; }
+  const b = L.featureGroup((a.shapes || []).map(g => L.geoJSON(g)).concat((a.rings || []).map(r => L.polygon(r)))).getBounds();
+  return b.isValid() ? {lat:b.getCenter().lat, lon:b.getCenter().lng, area:x => `${Math.round(x.mi)} mi from the middle of the warned area`} : null;
+}
+
+// ---- the call list shows whole calls only, whatever room the camera leaves: its height is cut to the last one that fits
+const listEl = document.getElementById('list');
+function fitList() {
+  listEl.style.flex = ''; listEl.style.height = '';
+  const li = [...listEl.children];
+  if (!li.length) return;
+  const room = listEl.clientHeight, top = li[0].offsetTop;
+  let h = li[0].offsetHeight;
+  for (const x of li) { const b = x.offsetTop - top + x.offsetHeight; if (b > room) break; h = b; }
+  listEl.style.flex = '0 0 auto'; listEl.style.height = h + 'px';
+}
+new ResizeObserver(fitList).observe(document.querySelector('aside'));
+document.fonts?.ready.then(fitList);
 
 function focus(id, restartTimer) {
   const i = incidents.find(x => x.id === id);
@@ -1750,7 +1808,7 @@ map.on('moveend', () => { moving = false; fitCard(); }); map.on('resize', () => 
 function showRoad(r) {
   if (!r) return false;
   if (!playing) cut();
-  radarStop(); camHide();
+  radarStop(); camShow(r);
   showingArea = 'road'; areaSecs = EXTRA_SECS;
   if (ring) { map.removeLayer(ring); ring = null; }
   map.closePopup();
@@ -1787,13 +1845,13 @@ const mdName = n => routes(String(n).replace(/,?\s*\b[A-Z]{2}\s?\d+\.\d+/g, '').
   .replace(/, (Prior|Past|At|West|East|North|South) /, (_, w) => `, ${w.toLowerCase()} `).trim();
 function countyTraffic(c) {                // what's known about traffic in one county
   const here = (la, lo) => la != null && inAlert({rings:c.r}, la, lo);
-  const read = [...(Date.now() - deRoads.at < 1800e3 ? deRoads.all : []).filter(x => here(x.la, x.lo)).map(x => ({...x, name:deName(x.name)})),
-                ...((lastCond || {}).speeds || []).filter(s => here(s.lat, s.lon)).map(s => ({level:s.level, name:mdName(s.desc), mph:s.mph}))];
-  for (const x of flowFresh()) if (x.line.some(p => here(...p))) read.push({level:x.level, name:x.name, mph:x.mph, normal:x.normal});
+  const read = [...(Date.now() - deRoads.at < 1800e3 ? deRoads.all : []).filter(x => here(x.la, x.lo)).map(x => ({...x, name:deName(x.name), at:[x.la, x.lo]})),
+                ...((lastCond || {}).speeds || []).filter(s => here(s.lat, s.lon)).map(s => ({level:s.level, name:mdName(s.desc), mph:s.mph, at:[s.lat, s.lon]}))];
+  for (const x of flowFresh()) if (x.line.some(p => here(...p))) read.push({level:x.level, name:x.name, mph:x.mph, normal:x.normal, at:x.line[x.line.length >> 1]});
   for (const x of (lastCond || {}).routes || []) { const p = us50Part(x.name); if (p && p.some(q => here(...q))) read.push({level:x.level, name:mdName(x.name), mph:x.mph}); }
   const slow = l => read.filter(x => x.level === l).sort((a, b) => (a.mph / (a.normal || 60)) - (b.mph / (b.normal || 60)));
-  const said = new Set(), told = [];
-  const near = (la, lo, what) => { if (!here(la, lo)) return; const t = `${what} ${nearTown([la, lo])}`; if (!said.has(t)) { said.add(t); told.push(t); } };
+  const said = new Set(), told = [], toldAt = [];
+  const near = (la, lo, what) => { if (!here(la, lo)) return; const t = `${what} ${nearTown([la, lo])}`; if (!said.has(t)) { said.add(t); told.push(t); toldAt.push([la, lo]); } };
   for (const [la, lo] of (lastCond || {}).backups || []) near(la, lo, 'Backup');
   for (const j of (lastCond || {}).jams || []) { const m = j[j.length >> 1]; near(m[0], m[1], 'Congestion'); }
   for (const w of wazeJams) if (Date.now() - w.at < 2700e3) near(w.la, w.lo, 'Jam reported');
@@ -1801,12 +1859,12 @@ function countyTraffic(c) {                // what's known about traffic in one 
   const crashes = incidents.filter(i => i.category === 'crash' && i.source !== 'Speeds' && i.phase !== 'cleared' && !oldFeed(i) && here(i.lat, i.lon)).length;
   const count = [[crashes, 'crash', 'crashes'], [n('closure'), 'road closed', 'roads closed'], [n('flood'), 'flooded road', 'flooded roads'], [n('weather'), 'weather hazard', 'weather hazards'],
                  [n('work'), 'work zone', 'work zones']].filter(x => x[0]).map(([k, one, many]) => `${k} ${k === 1 ? one : many}`);
-  return {read:read.length, red:slow('red'), yellow:slow('yellow'), told, count};
+  return {read:read.length, red:slow('red'), yellow:slow('yellow'), told, toldAt, count};
 }
 function showCounty(c, secs) {
   if (!c) return false;
   if (!playing) cut();
-  radarStop(); camHide();
+  radarStop(); camShow(countySpot(c));
   showingArea = 'traffic'; areaSecs = secs || EXTRA_SECS;
   if (ring) { map.removeLayer(ring); ring = null; }
   map.closePopup(); flashLayer.clearLayers();
@@ -1834,7 +1892,7 @@ const PUB_COLOR = {amber:'#ffbf00', silver:'#d5dde5', blue:'#4da3ff', purple:'#b
 function showPublic(a, secs) {
   if (!a) return false;
   if (!playing) cut();
-  radarStop(); camHide();
+  radarStop(); camShow(publicSpot(a));
   showingArea = 'public'; areaSecs = secs || PUBLIC_SECS;
   if (ring) { map.removeLayer(ring); ring = null; }
   map.closePopup();
@@ -1857,9 +1915,9 @@ function showArea(which) {
   const b = layer.getBounds();
   if (!b.isValid()) return false;
   if (!playing) cut();
-  radarStop(); camHide();
-  const minor = !shownAlways(a);
   const tor = a.event === 'Tornado Warning';
+  radarStop(); if (!tor) camHide();         // a tornado warning has the camera nearest the storm
+  const minor = !shownAlways(a);
   showingArea = minor ? 'minor' : 'warn'; areaSecs = EXTRA_SECS;
   flashLayer.clearLayers();
   drawAlertShapes(a, flashLayer, 'focusPane');
@@ -2071,6 +2129,7 @@ function tornadoShow() {
     else { areaSecs = sh.secs; schedule(); }
   } finally { playing = false; }
   mapEl.classList.toggle('tor-close', !!sh.p);
+  camShow(tornadoSpot(sh.a));
   radarFrame(radarFrames.length - 1);                       // bold
   return true;
 }
@@ -2378,7 +2437,18 @@ async function start() {
         useTomTom(cfg.tomtom_api_key);
         useCarto(cfg.carto_api_key);
         const es = new EventSource('events');
-        es.onmessage = ev => { const d = JSON.parse(ev.data); if (d.conditions) applyConditions(d.conditions); if (d.incidents) apply(d.incidents, d.focus); };
+        let board = null;                                     // the whole board arrives once; after that only what changed
+        es.onmessage = ev => {
+          const d = JSON.parse(ev.data);
+          if (d.conditions) applyConditions(d.conditions);
+          if (d.changed && lastCond) applyConditions(Object.assign({}, lastCond, d.changed));
+          if (d.incidents) { board = new Map(d.incidents.map(i => [i.id, i])); apply(d.incidents, d.focus); }
+          if (d.rows && board) {
+            for (const i of d.rows) board.set(i.id, i);
+            if (d.order) board = new Map(d.order.filter(k => board.has(k)).map(k => [k, board.get(k)]));
+            apply([...board.values()], d.focus);
+          }
+        };
         es.onopen = () => { modeEl.className = ''; modeText.textContent = 'Live'; };
         es.onerror = () => { modeText.textContent = 'Reconnecting…'; };
         return;

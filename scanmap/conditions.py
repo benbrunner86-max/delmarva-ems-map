@@ -421,6 +421,43 @@ MD_COUNTIES = {n.lower(): n for n in ("Cecil", "Kent", "Queen Anne's", "Talbot",
                                       "Somerset", "Worcester")}
 
 
+def thin(geom: dict, tol: float = 0.003) -> dict:
+    """The same outline with far fewer points (off by at most about 300 yards): NWS coastal zones trace every
+    marsh and can be megabytes each. Small outlines, like storm warnings, are left exactly as issued."""
+    def ring(r):
+        if len(r) < 60:
+            return r
+        keep, stack = {0, len(r) // 2, len(r) - 1}, [(0, len(r) // 2), (len(r) // 2, len(r) - 1)]
+        while stack:
+            a, b = stack.pop()
+            (x1, y1), (x2, y2) = r[a][:2], r[b][:2]
+            dx, dy, far, at = x2 - x1, y2 - y1, tol, None
+            n = (dx * dx + dy * dy) ** 0.5
+            for i in range(a + 1, b):
+                x, y = r[i][0] - x1, r[i][1] - y1
+                d = abs(dx * y - dy * x) / n if n else (x * x + y * y) ** 0.5
+                if d > far:
+                    far, at = d, i
+            if at is not None:
+                keep.add(at); stack += [(a, at), (at, b)]
+        return [[round(r[i][0], 4), round(r[i][1], 4)] for i in sorted(keep)]
+
+    def size(r):
+        return max(p[0] for p in r) - min(p[0] for p in r) + max(p[1] for p in r) - min(p[1] for p in r)
+
+    def poly(p):                                       # holes and islands too small to see are dropped
+        return [ring(p[0])] + [ring(h) for h in p[1:] if size(h) > 0.02]
+    if geom.get("type") == "Polygon":
+        return {"type": "Polygon", "coordinates": poly(geom["coordinates"])}
+    if geom.get("type") == "MultiPolygon":
+        ps = geom["coordinates"]
+        big = [p for p in ps if size(p[0]) > 0.02] or ps
+        return {"type": "MultiPolygon", "coordinates": [poly(p) for p in big]}
+    if geom.get("type") == "GeometryCollection":
+        return dict(geom, geometries=[thin(g) for g in geom.get("geometries") or []])
+    return geom
+
+
 class Conditions:
     def __init__(self, cfg: dict, publish, extractor=None):
         from .statealerts import StateAlerts
@@ -893,17 +930,6 @@ class Conditions:
                 else:
                     shapes = [f["geometry"]] if f.get("geometry") else []
                     zone_based = not shapes                    # the page draws these from its own county outlines
-                    if not shapes:                             # watches: use county/zone outlines
-                        # only the zones on the peninsula: an alert that also covers Pennsylvania, New Jersey or
-                        # the western shore would otherwise draw (and zoom to) those areas too
-                        for z in p.get("affectedZones", [])[:60]:
-                            if any(k in z for k in ("/county/", "/forecast/", "/marine/", "/coastal/")):
-                                code = z.rstrip("/").rsplit("/", 1)[-1]          # e.g. MDC041, MDZ019, PAZ070
-                                if code[:2] not in ("MD", "DE", "VA"):
-                                    continue
-                                g = await self._zone_shape(c, z)
-                                if g and _center_on_delmarva(g):
-                                    shapes.append(g)
                 seen.add(p.get("id"))
                 words = " ".join(str(p.get(k) or "") for k in ("headline", "description", "instruction"))
                 note = air_note(words) if event == "Air Quality Alert" else \
@@ -912,7 +938,8 @@ class Conditions:
                 out.append({"id": p.get("id"), "note": note, "event": event, "kind": kind, "counties": counties,
                             "marine": is_marine, "where": where, "zones": (not is_marine) and zone_based,
                             "headline": p.get("headline", ""), "ends": p.get("ends") or p.get("expires"),
-                            "shapes": shapes})
+                            # the page draws county-wide alerts from its own county lines, so their outlines aren't sent
+                            "shapes": [] if zone_based and counties else [thin(g) for g in shapes]})
                 if event == "Tornado Warning":
                     out[-1]["track"] = storm_track(p.get("parameters") or {})
             try:

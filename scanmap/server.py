@@ -40,6 +40,10 @@ def public_conditions(cond: dict) -> dict:
     return dict(cond, public_alerts=[a for a in cond.get("public_alerts") or [] if not a.get("private")])
 
 
+CHECK = {"Cache-Control": "no-cache"}                 # ask whether it changed; the file itself is only sent if it did
+KEEP = {"Cache-Control": "public, max-age=2592000"}     # songs: a browser downloads each one once and keeps it
+
+
 class LiveServer:
     def __init__(self, map_cfg: dict):
         import os
@@ -48,19 +52,29 @@ class LiveServer:
         self.clients: dict[asyncio.Queue, bool] = {}          # queue -> public view?
         self.state: list[dict] = []
         self.conditions: dict = {}
+        self._sent_rows: dict = {}           # public view? -> what its pages already have
+        self._sent_cond: dict = {}
 
+    # Every open page gets the whole board once, when it connects. After that only what changed is sent:
+    # the weather outlines alone can be megabytes, and data leaving the server is the one thing that costs money.
     async def publish(self, snapshot: list[dict], focus: str | None = None):
         self.state = snapshot
-        msg = json.dumps({"incidents": snapshot, "focus": focus})
-        pub = None
-        for q, public in list(self.clients.items()):
-            if public:
-                if pub is None:
-                    rows = public_incidents(snapshot)
-                    pub = json.dumps({"incidents": rows,
-                                      "focus": focus if any(r["id"] == focus for r in rows) else None})
-                self._offer(q, pub)
-            else:
+        for public in (False, True):
+            rows = public_incidents(snapshot) if public else snapshot
+            old, new = self._sent_rows.get(public) or {}, {r["id"]: json.dumps(r) for r in rows}
+            self._sent_rows[public] = new
+            foc = focus if not public or focus in new else None
+            changed = [v for k, v in new.items() if old.get(k) != v]
+            same = list(old) == list(new)
+            if not changed and same and not foc:
+                continue
+            msg = '{"rows": [%s], "order": %s, "focus": %s}' % (", ".join(changed), "null" if same else json.dumps(list(new)),
+                                                               json.dumps(foc))
+            self._send(public, msg)
+
+    def _send(self, public: bool, msg: str):
+        for q, p in list(self.clients.items()):
+            if p == public:
                 self._offer(q, msg)
 
     def _offer(self, q: asyncio.Queue, msg: str):
@@ -80,10 +94,14 @@ class LiveServer:
         except OSError:
             pass
         self.conditions = cond
-        msg = json.dumps({"conditions": cond})
-        pub = json.dumps({"conditions": public_conditions(cond)})
-        for q, public in list(self.clients.items()):
-            self._offer(q, pub if public else msg)
+        for public in (False, True):
+            view = public_conditions(cond) if public else cond
+            old, new = self._sent_cond.get(public) or {}, {k: json.dumps(v) for k, v in view.items()}
+            self._sent_cond[public] = new
+            diff = [f"{json.dumps(k)}: {v}" for k, v in new.items() if old.get(k) != v and k != "updated"]
+            diff += [f"{json.dumps(k)}: null" for k in old if k not in new]
+            if diff:
+                self._send(public, '{"changed": {%s}}' % ", ".join(diff))
 
     async def remove(self, request):
         """POST /api/remove {"id": ...} from the password-protected map only (not the public view)."""
@@ -118,7 +136,13 @@ class LiveServer:
         for folder in (STREAM_MUSIC, WEB_DIR / "music"):
             f = (folder / name).resolve()
             if f.parent == folder.resolve() and f.is_file():
-                return web.FileResponse(f)
+                return web.FileResponse(f, headers=KEEP)
+        raise web.HTTPNotFound()
+
+    async def own_music(self, request):
+        f = (WEB_DIR / "music" / request.match_info["name"]).resolve()
+        if f.parent == (WEB_DIR / "music").resolve() and f.is_file():
+            return web.FileResponse(f, headers=KEEP)
         raise web.HTTPNotFound()
 
     async def events(self, request):
@@ -240,10 +264,10 @@ p.n{{color:#9db3c8;font-size:14px}}</style></head><body>
         app.router.add_get("/shorts/{name}", self.shorts_file)
         app.router.add_post("/api/remove", self.remove)
         app.router.add_get("/music/list.json", self.music_list)
-        app.router.add_static("/music/", WEB_DIR / "music", show_index=False)
-        app.router.add_get("/counties.js", lambda r: web.FileResponse(WEB_DIR / "counties.js"))
-        app.router.add_get("/roads.js", lambda r: web.FileResponse(WEB_DIR / "roads.js"))
-        app.router.add_get("/labels.js", lambda r: web.FileResponse(WEB_DIR / "labels.js"))
+        app.router.add_get("/music/{name}", self.own_music)
+        app.router.add_get("/counties.js", lambda r: web.FileResponse(WEB_DIR / "counties.js", headers=CHECK))
+        app.router.add_get("/roads.js", lambda r: web.FileResponse(WEB_DIR / "roads.js", headers=CHECK))
+        app.router.add_get("/labels.js", lambda r: web.FileResponse(WEB_DIR / "labels.js", headers=CHECK))
         for js in ("roads-full.js", "places-full.js"):      # built on the server by tools/build_osm.py
             app.router.add_get(f"/{js}", lambda r, js=js: self._optional_js(js))
         pre = "/public/{token}"
@@ -256,7 +280,7 @@ p.n{{color:#9db3c8;font-size:14px}}</style></head><body>
         app.router.add_get(pre + "/music/list.json", self.music_list)
         app.router.add_get(pre + "/music/{name}", self.public_music)
         for js in ("counties.js", "roads.js", "labels.js"):
-            app.router.add_get(f"{pre}/{js}", lambda r, js=js: web.FileResponse(WEB_DIR / js))
+            app.router.add_get(f"{pre}/{js}", lambda r, js=js: web.FileResponse(WEB_DIR / js, headers=CHECK))
         for js in ("roads-full.js", "places-full.js"):
             app.router.add_get(f"{pre}/{js}", lambda r, js=js: self._optional_js(js))
         runner = web.AppRunner(app)

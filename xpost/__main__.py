@@ -206,6 +206,22 @@ class Poster:
                 self.s["roads"].update({str(x["id"]): now for x in r[1]})
         self.save()
 
+    def take(self, d: dict):
+        """One message from the map: the whole board when connecting, then only what changed."""
+        if d.get("incidents") is not None:
+            self.map["incidents"] = d["incidents"]
+        if d.get("rows") is not None and "incidents" in self.map:
+            have = {i["id"]: i for i in self.map["incidents"]}
+            have.update({i["id"]: i for i in d["rows"]})
+            self.map["incidents"] = [have[k] for k in d.get("order") or list(have) if k in have]
+        new = d.get("conditions")
+        if new is None and "conditions" in self.map:
+            new = dict(self.map["conditions"], **(d.get("changed") or {}))
+        if new is not None:                                  # only what the posts use: the map shapes are large
+            self.map["conditions"] = {"public_alerts": new.get("public_alerts") or [], "roadwork": new.get("roadwork") or [],
+                                      "alerts": [{k: v for k, v in a.items() if k not in ("shapes", "rings", "track")}
+                                                 for a in new.get("alerts") or []]}
+
     async def listen(self):
         """The map's own live feed: calls and conditions as they change."""
         while True:
@@ -214,13 +230,7 @@ class Poster:
                     async for line in r.aiter_lines():
                         if line.startswith("data:"):
                             d = json.loads(line[5:])
-                            if d.get("incidents") is not None:
-                                self.map["incidents"] = d["incidents"]
-                            if d.get("conditions") is not None:      # only what the posts use: the map shapes are large
-                                c_ = d["conditions"]
-                                self.map["conditions"] = {"public_alerts": c_.get("public_alerts") or [], "roadwork": c_.get("roadwork") or [],
-                                                          "alerts": [{k: v for k, v in a.items() if k not in ("shapes", "rings", "track")}
-                                                                     for a in c_.get("alerts") or []]}
+                            self.take(d)
                             del d
             except Exception as e:
                 log.warning("The map's feed dropped (%s); trying again", type(e).__name__)
