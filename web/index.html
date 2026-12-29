@@ -725,7 +725,7 @@ function us50Part(name) {                    // "US 50 West, US 13 to MD 16 Mt H
   }
   return out.length > 1 ? out : null;
 }
-// speeds on roads neither state measures, looked up by the server every half hour (see FLOW_SPOTS there); good for 80 minutes, 3 hours overnight
+// speeds on roads neither state measures, looked up by the server every 45 minutes (see FLOW_SPOTS there); good for 80 minutes, 3 hours overnight
 let flowRoads = {at:0, roads:[]};
 const flowFresh = () => { const h = +new Date().toLocaleString('en-US', {hour:'numeric', hourCycle:'h23', timeZone:'America/New_York'}); return Date.now() / 1000 - flowRoads.at < (h < 9 || h >= 22 ? 10800 : 4800) ? flowRoads.roads : []; };
 async function flowLoad() { try { const r = await fetch('flow.json', {cache:'no-store'}); if (r.ok) { flowRoads = await r.json(); drawTraffic(lastCond?.speeds); } } catch (e) {} }

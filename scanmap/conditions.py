@@ -388,9 +388,12 @@ def level_for(mph: float, past: list) -> str:
 
 
 # Spots on main roads where neither state has a public speed reading, looked up with TomTom's Flow Segment Data: 20,000 free
-# lookups a month, on an allowance of its own; past it TomTom refuses, it never bills. 17 spots every 30 minutes by day and
-# every 2.5 hours overnight is about 610 a day; the caps below hold it under the free amount whatever happens.
-FLOW_SPOTS = [("US 13 north of Salisbury", 38.41598, -75.56611), ("US 13 Business, Salisbury", 38.38492, -75.58226),
+# lookups a month, on an allowance of its own; past it TomTom refuses, it never bills. 22 spots every 45 minutes by day and
+# every 2.5 hours overnight is about 570 a day; the caps below hold it under the free amount whatever happens.
+FLOW_SPOTS = [("I-95 near North East", 39.63561, -75.94975), ("US 40 in Elkton", 39.59868, -75.82221),
+              ("US 40 near Perryville", 39.5769, -76.05062), ("MD 213 near Chesapeake City", 39.54286, -75.80475),
+              ("MD 272 in North East", 39.60262, -75.94279),
+              ("US 13 north of Salisbury", 38.41598, -75.56611), ("US 13 Business, Salisbury", 38.38492, -75.58226),
               ("US 50 Business, Salisbury", 38.367, -75.6), ("US 13 near Fruitland", 38.30477, -75.61335),
               ("MD 12 south of Salisbury", 38.32384, -75.55795), ("MD 349 west of Salisbury", 38.36857, -75.65892),
               ("US 13 near Princess Anne", 38.20443, -75.69886), ("US 13 near Westover", 38.13059, -75.69767),
@@ -577,7 +580,7 @@ class Conditions:
         now, local = time.time(), datetime.now(ZoneInfo("America/New_York"))
         if not key or now < self._flow_next:
             return False
-        self._flow_next = now + (1800 if 6 <= local.hour < 22 else 9000)
+        self._flow_next = now + (2700 if 6 <= local.hour < 22 else 9000)
         f = self.normal_file.with_name("flow_usage.json")
         try:
             u = json.loads(f.read_text())

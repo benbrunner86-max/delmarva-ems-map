@@ -19,7 +19,7 @@ def test_not_live():
 
 def test_stays_free():
     n = len(c.FLOW_SPOTS)
-    assert n * (16 * 2 + 4) <= c.FLOW_DAY and c.FLOW_MONTH < 20000 and c.FLOW_DAY * 31 < 20000
+    assert n * (22 + 4) <= c.FLOW_DAY and n * (22 + 4) * 31 < c.FLOW_MONTH and c.FLOW_MONTH < 20000 and c.FLOW_DAY * 31 < 20000
 
 
 def test_caps_stop_the_lookups(tmp_path, monkeypatch):
