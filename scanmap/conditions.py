@@ -482,8 +482,45 @@ class Conditions:
         except Exception:
             self._normal = {}
         self.zone_cache: dict[str, dict] = {}
+        self.last_file = Path(os.environ.get("CONDITIONS_FILE", "/var/lib/delmarva/conditions_last.json"))
+        self._saved = 0.0
+        self._started = time.time()
+
+    def remember(self):
+        """Keep a copy of the board's weather and roads, at most every 30 seconds."""
+        if time.time() - self._saved < 30:
+            return
+        self._saved = time.time()
+        try:
+            tmp = self.last_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.state)); tmp.replace(self.last_file)
+        except OSError:
+            pass
+
+    def recall(self) -> bool:
+        """After a restart: start from the last copy, so the crawl and map aren't blank until every source has
+        been read again. Alerts that have ended since are dropped; public safety alerts are always read afresh."""
+        from datetime import datetime
+        try:
+            if time.time() - self.last_file.stat().st_mtime > 1800:
+                return False
+            old = json.loads(self.last_file.read_text())
+        except (OSError, ValueError):
+            return False
+
+        def still(a):
+            try:
+                return datetime.fromisoformat(a["ends"]).timestamp() > time.time()
+            except (KeyError, TypeError, ValueError):
+                return True
+        old["alerts"] = [a for a in old.get("alerts") or [] if still(a)]
+        old["public_alerts"] = []
+        self.state.update(old)
+        return True
 
     async def run(self):
+        if self.recall():
+            await self.publish(self.state)
         await asyncio.gather(self._loop(self.speeds, 60), self._loop(self.temps, 600),
                              self._loop(self.alerts, 60), self._loop(self.signs, 60),
                              self._loop(self.ice, 600), self._loop(self.news_alerts, 300),
@@ -536,6 +573,8 @@ class Conditions:
                 if await fn():
                     self.state["updated"] = time.time()
                     await self.publish(self.state)
+                    if self.state["alerts"] or time.time() - self._started > 180:      # not before the alerts are in
+                        self.remember()
             except Exception as e:
                 log.warning("%s update failed: %s", fn.__name__, e)
             await asyncio.sleep(every)

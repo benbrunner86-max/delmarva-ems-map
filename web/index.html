@@ -2443,12 +2443,13 @@ async function start() {
         cfg = Object.assign(cfg, await r.json());
         useTomTom(cfg.tomtom_api_key);
         useCarto(cfg.carto_api_key);
+        const listen = () => {
         const es = new EventSource('events');
         let board = null;                                     // the whole board arrives once; after that only what changed
         es.onmessage = ev => {
           const d = JSON.parse(ev.data);
           if (d.conditions) applyConditions(d.conditions);
-          if (d.changed && lastCond) applyConditions(Object.assign({}, lastCond, d.changed));
+          if (d.changed) applyConditions(Object.assign({}, lastCond, d.changed));
           if (d.incidents) { board = new Map(d.incidents.map(i => [i.id, i])); apply(d.incidents, d.focus); }
           if (d.rows && board) {
             for (const i of d.rows) board.set(i.id, i);
@@ -2457,7 +2458,10 @@ async function start() {
           }
         };
         es.onopen = () => { modeEl.className = ''; modeText.textContent = 'Live'; };
-        es.onerror = () => { modeText.textContent = 'Reconnecting…'; };
+        es.onerror = () => { modeText.textContent = 'Reconnecting…';     // a browser gives up for good if the server answers with an error while restarting
+          if (es.readyState === 2) setTimeout(listen, 5000); };
+        };
+        listen();
         return;
       }
     } catch (e) {}
