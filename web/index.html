@@ -197,7 +197,7 @@ html.fit169 #cam p{font-size:15px}
 #map.wind-show .lbl,#map.wind-show .leaflet-map-pane .cty{display:none}   /* town and county names off while the wind numbers show */
 .wind b small{font:800 14px/1 Outfit,sans-serif;margin-right:2px}
 .wind.bare{color:#fff;background:none;border:0;padding:0;text-shadow:0 0 3px #000,0 0 6px #000,0 1px 2px #000}
-#windBox{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:900;background:#0b1726e6;border:1px solid var(--line);border-radius:10px;padding:8px 16px;text-align:center;display:none;pointer-events:none}
+#windBox{position:absolute;top:12px;right:12px;z-index:900;background:#0b1726e6;border:1px solid var(--line);border-radius:10px;padding:8px 16px;text-align:center;display:none;pointer-events:none}
 #windBox.show{display:block}
 #windBox b{display:block;font:800 20px/1.2 Outfit,sans-serif;color:#fff}
 #windBox span{font:500 12px Inter,sans-serif;color:var(--dim)}
@@ -298,6 +298,9 @@ html.fit169 #temps b{font-size:23px}
 .radarBadge small{display:block;font-size:12.5px;font-weight:500;margin-top:4px;color:#e6d2f7}
 /* radar loop: the peninsula's shoreline and county lines turn white so they read through the radar colors */
 #map.radar-show path.cty-line,#map.wind-show path.cty-line{stroke:#fff;stroke-opacity:.9;stroke-width:1.6px}   /* white peninsula and county outlines during radar and wind maps */
+#map.wind-show path.cty-line{stroke-opacity:.45;stroke-width:1.1px}
+#map.wind-show path.own-road,#map.wind-show .legend{display:none}
+#map.wind-show .leaflet-tile-pane{opacity:.5}   /* wind maps: just the land, the numbers and the towns */
 /* radar loop and wind maps: nothing else on the map but the radar or the wind numbers (and town names during radar) */
 #map.radar-show .leaflet-popup,#map.wind-show .leaflet-popup,#map.radar-show .leaflet-tooltip,#map.wind-show .leaflet-tooltip,
 #map.radar-show .leaflet-map-pane .rw,#map.wind-show .leaflet-map-pane .rw,#map.radar-show .leaflet-map-pane .cty,#map.radar-show .leaflet-map-pane .pw,#map.wind-show .leaflet-map-pane .pw{display:none}
@@ -400,8 +403,8 @@ if (typeof COUNTIES !== 'undefined') {
 const roadLayer = L.layerGroup().addTo(map), roadLabels = L.layerGroup().addTo(map);
 if (typeof ROADS !== 'undefined') {
   for (const [major, name, pts] of ROADS) {
-    L.polyline(pts, {color:'#0b1726', weight:major?6:4.5, opacity:.9, interactive:false}).addTo(roadLayer);
-    L.polyline(pts, {color:major?'#dfe8f1':'#9fb6cc', weight:major?2.6:1.6, opacity:major?.85:.7, interactive:false}).addTo(roadLayer);
+    L.polyline(pts, {color:'#0b1726', weight:major?6:4.5, opacity:.9, interactive:false, className:'own-road'}).addTo(roadLayer);
+    L.polyline(pts, {color:major?'#dfe8f1':'#9fb6cc', weight:major?2.6:1.6, opacity:major?.85:.7, interactive:false, className:'own-road'}).addTo(roadLayer);
   }
   // route numbers with their US / MD / DE / I- prefix, and the highway's name on the Shore
   const INTERSTATE = new Set(['95','295','495','695','895','83','97','476','76','676']);
@@ -1167,8 +1170,19 @@ const SEATS = [['Elkton',39.607,-75.833],['Chestertown',39.209,-76.067],['Centre
 function seatWinds() {
   const km = (a, b, c, d) => Math.hypot((a - c) * 111, (b - d) * 87);
   return SEATS.map(([town, lat, lon]) => {
-    const best = winds.filter(w => w.mph != null).map(w => [km(lat, lon, w.lat, w.lon), w]).sort((x, y) => x[0] - y[0])[0];
-    return best && best[0] <= 30 ? {...best[1], town, lat, lon} : null;
+    // a station saying 0 with no gust may just be stuck: used only when nothing else is near
+    const near = winds.filter(w => w.mph != null).map(w => [km(lat, lon, w.lat, w.lon), w]).filter(x => x[0] <= 30).sort((x, y) => x[0] - y[0]);
+    const best = near.find(([, w]) => w.mph > 0 || w.gust != null) || near[0];
+    return best ? {...best[1], town, lat, lon} : null;
+  }).filter(Boolean);
+}
+// peak gusts: the same towns as the wind speeds, each from the same station, or the nearest one that reports gusts
+function seatGusts() {
+  const km = (a, b) => Math.hypot((a.lat - b.lat) * 111, (a.lon - b.lon) * 87);
+  return seatWinds().map(s => {
+    if (s.gust != null) return s;
+    const best = winds.filter(w => w.gust != null).map(w => [km(s, w), w]).sort((x, y) => x[0] - y[0])[0];
+    return best && best[0] <= 30 ? {...s, gust:best[1].gust} : null;
   }).filter(Boolean);
 }
 function drawWind(kind) {
@@ -1176,7 +1190,7 @@ function drawWind(kind) {
   const gust = kind === 'gust';
   // labels: direction then number (SE21); where two would overlap, both shrink and are nudged apart
   const items = [];
-  for (const w of (gust ? winds : seatWinds())) {
+  for (const w of (gust ? seatGusts() : seatWinds())) {
     const v = gust ? w.gust : w.mph;
     if (v == null) continue;
     const dir = !gust ? compass(w.dir) : '';
@@ -1205,7 +1219,7 @@ function drawWind(kind) {
   }
   const box = document.getElementById('windBox');
   const t = winds.map(w => w.time).filter(Boolean).sort().pop();
-  box.innerHTML = `<b>${gust ? 'Peak wind gusts, last hour' : 'Wind speeds at the county seats'}</b><span>mph · NWS airport &amp; weather stations, NOAA tide stations${t ? ' · as of ' + new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York'}) : ''}</span>`;
+  box.innerHTML = `<b>${gust ? 'Peak wind gusts, last hour' : 'Wind speeds'}</b><span>mph${t ? ' · as of ' + new Date(t).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit', timeZone:'America/New_York'}) : ''}</span>`;
   box.classList.add('show');
 }
 function windShow(kind) {                  // 'speed' or 'gust', 30 seconds each
@@ -1933,7 +1947,7 @@ function play(it) {                       // false: it's gone, or there's nothin
   if (it.k === 'radar') { radarShow(); return true; }
   if (it.k === 'forecast') { if (!fcReady()) return false; forecastShow(); return true; }
   if (it.k === 'wind') { if (!seatWinds().length) return false; windShow('speed'); return true; }
-  if (it.k === 'gust') { if (!winds.some(w => w.gust != null)) return false; windShow('gust'); return true; }
+  if (it.k === 'gust') { if (!seatGusts().length) return false; windShow('gust'); return true; }
   if (it.k === 'alert') return showArea(wxList.find(a => wxKey(a) === it.id));
   if (it.k === 'public') return showPublic(pubList.find(a => pubKey(a) === it.id));
   if (it.k === 'road') return showRoad(roadList.find(r => r.id === it.id));
@@ -2102,7 +2116,7 @@ const runFor = secs => { outlinesOnly(); curSecs = secs; nextSwitchAt = Date.now
 // what comes next, in the header: "Next: Wind gusts in 0:24"
 function nameOf(it) {                     // '' when it's gone or has nothing to show, so it will be skipped
   const x = {radar:'Radar', forecast:fcReady() ? 'Future radar' : '', wind:seatWinds().length ? 'Wind speeds' : '',
-             gust:winds.some(w => w.gust != null) ? 'Wind gusts' : ''}[it.k];
+             gust:seatGusts().length ? 'Wind gusts' : ''}[it.k];
   if (x !== undefined) return x;
   if (it.k === 'alert') return (wxList.find(a => wxKey(a) === it.id) || {}).event || '';
   if (it.k === 'county') return block === 'traffic' ? `${it.id.replace(' (DE)', '')} Co.${/^Kent/.test(it.id) ? (/DE/.test(it.id) ? ', DE' : ', MD') : ''}` : 'Traffic';
