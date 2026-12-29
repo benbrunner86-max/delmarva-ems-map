@@ -271,6 +271,7 @@ html.fit169 #temps b{font-size:23px}
 @media (prefers-reduced-motion:reduce){#crawl .win{overflow-x:auto}}
 .leaflet-bottom.leaflet-left .legend{margin-bottom:22px}
 #map.no-key .legend{display:none}
+#map .legend .rw{display:inline-flex !important}
 .legend{background:#0b1726e6;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--ink);line-height:1.6}
 .legend i{display:inline-block;width:18px;height:5px;border-radius:3px;margin-right:6px;vertical-align:middle}
 .legend i.box{height:10px;width:14px;border-radius:2px}
@@ -1913,16 +1914,15 @@ function lineUp(which, peek) {            // peek: only looking, leave the left-
   if (!peek) leftover[which] = [];
   return [...head, ...first, ...rest.filter(x => !first.includes(x))];
 }
-// the map key is put away for the weather segment (the page opens with it) and back for everything else, including a new
-// call or a tornado warning that breaks in
-const keyShown = () => mapEl.classList.toggle('no-key', (!block || block === 'wx') && !pausedAt);
+// the map key is put away while weather alerts are on screen, and back for everything else: radar, forecast and wind
+// maps, traffic, calls, and anything that breaks in
+const keyShown = () => mapEl.classList.toggle('no-key', !!now && now.k === 'alert' && !pausedAt);
 keyShown(); setInterval(keyShown, 250);
 function nextBlock() {
   if (block) leftover[block] = queue.filter(it => !isShow(it));
   block = AFTER[block];
   blockEnd = Date.now() + {wx:WX_BLOCK, traffic:TRAFFIC_BLOCK, calls:CALL_BLOCK}[block];
   queue = lineUp(block);
-  keyShown();
 }
 function play(it) {                       // false: it's gone, or there's nothing to show
   if (it.k === 'radar') { radarShow(); return true; }
@@ -2080,7 +2080,7 @@ function step() {
       if (!queue.length) nextBlock();
     }
     if (!queue.length) continue;          // no calls or roads at all: straight back to the weather
-    now = queue.shift(); playing = true;
+    now = queue.shift(); playing = true; keyShown();       // before the card opens, so it can use the room
     try { if (play(now)) return; } finally { playing = false; }
     now = null;
   }
