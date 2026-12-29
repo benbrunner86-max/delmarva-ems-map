@@ -280,6 +280,7 @@ html.fit169 #temps b{font-size:23px}
 .radarBadge b{color:#7fd4ff}
 #map.wx-show:not(.tor-close) .leaflet-map-pane .pin,#map.wx-show:not(.tor-close) .leaflet-map-pane .shield,#map.wx-show:not(.tor-close) .leaflet-map-pane .rw,#map.wx-show:not(.tor-close) .leaflet-map-pane .pw,#map.wx-show:not(.tor-close) .leaflet-map-pane .rt,
 #map.wx-show .leaflet-traffic-pane{display:none}
+.radar-show .leaflet-traffic-pane,.wind-show .leaflet-traffic-pane,.radar-show .leaflet-alert-pane,.wind-show .leaflet-alert-pane,.radar-show .leaflet-focus-pane,.wind-show .leaflet-focus-pane{display:none}   /* radar, future radar, wind and gusts: a clean map, no traffic or alert areas */
 #map.traf-show .leaflet-map-pane .pin{display:none}
 #map .leaflet-alert-pane{transition:opacity .4s}
 #map.wx-show .leaflet-alert-pane{opacity:.22}
@@ -1914,9 +1915,9 @@ function lineUp(which, peek) {            // peek: only looking, leave the left-
   if (!peek) leftover[which] = [];
   return [...head, ...first, ...rest.filter(x => !first.includes(x))];
 }
-// the map key is put away while weather alerts are on screen, and back for everything else: radar, forecast and wind
+// the map key is put away while weather alerts or a tornado warning are on screen, and back for everything else: radar, forecast and wind
 // maps, traffic, calls, and anything that breaks in
-const keyShown = () => mapEl.classList.toggle('no-key', !!now && now.k === 'alert' && !pausedAt);
+const keyShown = () => mapEl.classList.toggle('no-key', !!tornadoOn || (!!now && now.k === 'alert' && !pausedAt));
 keyShown(); setInterval(keyShown, 250);
 function nextBlock() {
   if (block) leftover[block] = queue.filter(it => !isShow(it));
@@ -2044,7 +2045,7 @@ function tornadoShow() {
     if (cfg.carto_api_key) { nameLayer.setUrl(cartoUrl('dark_only_labels', cfg.carto_api_key)); nameLayer.addTo(map); }
     mapEl.classList.add('tor-show');
   } else if (!torShots.length) torShots = list.flatMap(tornadoShots);
-  tornadoOn = sig; torMark.clearLayers();
+  tornadoOn = sig; torMark.clearLayers(); keyShown();
   const sh = torShots.shift(); playing = true;
   try {
     if (sh.p) tornadoClose(sh);
@@ -2056,7 +2057,7 @@ function tornadoShow() {
   return true;
 }
 function tornadoOff() {
-  tornadoOn = ''; torShots = []; torMark.clearLayers();
+  tornadoOn = ''; torShots = []; torMark.clearLayers(); keyShown();
   map.removeLayer(nameLayer); mapEl.classList.remove('tor-show', 'tor-close');
   if (ttFlow && !flowDown) ttFlow.addTo(map);
   radarFrame(radarFrames.length - 1);
