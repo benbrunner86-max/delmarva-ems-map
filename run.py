@@ -110,6 +110,12 @@ async def main(demo: bool):
         conditions.on_slowdown = lambda ev, cleared: handle_slowdown(ev, cleared, board)
     tasks.append(asyncio.create_task(conditions.run()))
     if not demo:
+        from scanmap import water                            # water main breaks and boil water advisories
+        def water_changed():                                 # on the map right away, not at the next 5-minute look
+            conditions.refresh_alerts()
+            asyncio.get_running_loop().create_task(server.publish_conditions(conditions.state))
+        water.WATER.on_change = water_changed
+        tasks.append(asyncio.create_task(water.poll()))
         tasks += [asyncio.create_task(f.run(queue)) for f in build_feeds(cfg)]
 
     while True:

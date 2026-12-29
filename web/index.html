@@ -257,6 +257,7 @@ html.fit169 #cam p{font-size:15px}
 #crawl .w.pa.silver{background:#c9d3dd;color:#07111d}
 #crawl .w.pa.blue{background:#2f7bff;color:#fff}
 #crawl .w.pa.purple{background:#a970ff;color:#fff}
+#crawl .w.pa.water{background:#4fc3f7;color:#07111d}
 #crawl .w.pa.yellow{background:#ffe14d;color:#1a1600}
 #crawl .w.pa.police,#crawl .w.pa.civil{background:#ff3b3b;color:#fff}
 #crawl.pa{background:#2a0d0d}
@@ -1264,7 +1265,8 @@ const fmtEnd = t => t ? new Date(t).toLocaleTimeString('en-US', {hour:'numeric',
 //  2. any weather warning -> warnings, watches and advisories, no temperatures
 //  3. otherwise -> any watches and advisories, then temperatures
 function drawCrawl(cond, sample) {
-  const pub = cond.public_alerts || [];
+  // water main breaks and boil water advisories can last for days: they lead the crawl but don't push the weather out of it
+  const all = cond.public_alerts || [], pub = all.filter(a => a.kind !== 'water'), wat = all.filter(a => a.kind === 'water');
   const shortWhere = w => { const parts = String(w || 'Bay waters').split(';').map(x => x.trim()).filter(Boolean);
     return parts[0] + (parts.length > 1 ? ` and ${parts.length - 1} more area${parts.length > 2 ? 's' : ''}` : ''); };
   const CRAWL_SKIP = new Set(['Small Craft Advisory']);          // map only, never in the crawl
@@ -1287,6 +1289,7 @@ function drawCrawl(cond, sample) {
     items = [...wx.map(wxItem), ...(cond.fog || []).map(fogItem)];      // temperatures have their own box
   }
   const torNow = label === 'Tornado';
+  if (wat.length && !torNow) { if (pub.length) items.push(...wat.map(pubItem)); else { items.unshift(...wat.map(pubItem)); if (items.length === wat.length) label = 'Alert'; } }
   // Bay Bridge conditions (from the message signs at the bridge) lead the crawl while they last
   const bb = cond.baybridge || [];
   if (bb.length && !torNow) items.unshift(...bb.map(x => `<span><b class="w" style="background:${x.kind === 'closure' ? '#c40000' : '#ffb000'};color:${x.kind === 'closure' ? '#fff' : '#1a1000'}">BAY BRIDGE</b> ${esc(x.text)}</span>`));
@@ -1676,6 +1679,7 @@ function camShow(p) {
   const x = camPick(p);
   if (!x) return camHide();
   camNow = {url:x.c.hls, p}; camNext = null;
+  camBox.querySelector('p b').textContent = /\brwis\b/i.test(x.c.title) ? 'Weather camera' : 'Traffic camera';
   camBox.querySelector('p span').textContent = `${camTitle(x.c.title)} · ${p.area ? p.area(x) : x.mi < 0.1 ? 'at the scene' : (x.mi < 10 ? x.mi.toFixed(1) : Math.round(x.mi)) + ' mi away'} · ${x.c.src}`;
   camOpen(x.c.hls); camDraw(); camTrim();
   camBox.classList.add('on'); fitList();
@@ -1698,7 +1702,9 @@ function camSpot(it) {                     // where a stop in the rotation is; n
   if (it.k === 'public') return publicSpot(pubList.find(a => pubKey(a) === it.id));
   return ['radar', 'forecast', 'wind', 'gust', 'alert'].includes(it.k) ? null : incidents.find(i => i.id === it.id) || null;
 }
-function publicSpot(a) {                   // an AMBER, Silver... alert: the middle of its area, when it names a county here
+function publicSpot(a) {
+  if (a && a.lat != null) return {lat:a.lat, lon:a.lon, area:x => `${x.mi < 10 ? x.mi.toFixed(1) : Math.round(x.mi)} mi from ${a.place.split(',')[0]}`};   // a water notice: its town
+  // an AMBER, Silver... alert: the middle of its area, when it names a county here
   const text = a ? `${(a.counties || []).join(' ')} ${a.where || ''} ${a.text || ''}` : '';
   const c = a && countiesNS().find(c => new RegExp(`\\b${c.n.replace(/ \(DE\)/, '').replace(/'/g, ".?")}( County|\\b)`, 'i').test(text));
   return c ? {...midOf(c.r), inside:c.r, area:() => `${c.n.replace(' (DE)', '')} County`} : null;
@@ -1888,7 +1894,7 @@ function showCounty(c, secs) {
 }
 // AMBER, Silver, Blue... alerts have no spot on the map: a card over the whole peninsula (the crawl has the full text)
 const pubKey = a => `${a.kind}|${String(a.text || '').slice(0, 60).toUpperCase()}`;
-const PUB_COLOR = {amber:'#ffbf00', silver:'#d5dde5', blue:'#4da3ff', purple:'#b98cff', yellow:'#ffe14d'};
+const PUB_COLOR = {amber:'#ffbf00', silver:'#d5dde5', blue:'#4da3ff', purple:'#b98cff', yellow:'#ffe14d', water:'#4fc3f7'};
 function showPublic(a, secs) {
   if (!a) return false;
   if (!playing) cut();
@@ -1896,11 +1902,12 @@ function showPublic(a, secs) {
   showingArea = 'public'; areaSecs = secs || PUBLIC_SECS;
   if (ring) { map.removeLayer(ring); ring = null; }
   map.closePopup();
-  map.flyToBounds(OVERVIEW, {duration:1.4});
+  const at = a.lat != null && L.latLng(a.lat, a.lon);        // a water main break or boil water advisory has a town to zoom to
+  map.flyToBounds(at ? at.toBounds(16000) : OVERVIEW, {duration:1.4});
   const c = PUB_COLOR[a.kind] || '#ff5a4d';
   let text = String(a.text || '').replace(new RegExp('^' + a.title.replace(/[^\w ]/g, '.') + '[:\\s-]*', 'i'), '');
   if (text.length > 420) text = text.slice(0, 420).replace(/\s+\S*$/, '') + ' …';
-  areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:420, className:'areaPop'}).setLatLng([37.95, -75.64])
+  areaPopup = L.popup({closeButton:false, autoPan:false, maxWidth:420, className:'areaPop'}).setLatLng(at || [37.95, -75.64])
     .setContent(`<h3><span class="wxchip" style="background:${c};color:${inkOn(c)}">${esc(a.title)}</span></h3><div class="det" style="display:block;-webkit-line-clamp:unset;max-height:none">${esc(text)}</div>
       ${a.ends ? `<div class="meta">In effect until ${esc(fmtEnd(a.ends))}</div>` : ''}`);
   setTimeout(() => showingArea === 'public' && openCard(), 1500);

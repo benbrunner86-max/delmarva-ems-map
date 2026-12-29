@@ -140,6 +140,11 @@ def alert_post(event: str, group: list[dict]) -> str:
 def public_post(a: dict) -> str:
     """AMBER, Silver...: no names or descriptions, since posts stay up after the person is found."""
     t = str(a.get("title") or "Public safety alert").title()
+    if a.get("kind") == "water":
+        do = "Boil tap water for at least one minute before drinking or cooking." if "BOIL" in t.upper() else \
+            "Expect low pressure or no water nearby."
+        st = "#Delaware" if re.search(r"Sussex|New Castle", a.get("place") or "") else ""
+        return fit([f"🚰 {t.upper()}: {a.get('place') or 'Delmarva'}", do, "Details and updates on our live map:"], [tag(t), "#Delmarva", st])
     return fit([f"🚨 {t.upper()} in effect", "Full description and updates are on our live map right now. If you see anything, call 911.", "Live:"],
                [tag(t), "#Delmarva", "#Maryland", "#Delaware"])
 

@@ -29,6 +29,7 @@ import httpx
 from .places import COUNTIES
 
 log = logging.getLogger(__name__)
+from .water import WATER  # noqa: E402  (water main breaks and boil water advisories)
 
 
 @dataclass
@@ -92,6 +93,8 @@ class _Poller:
                     if r.source not in ("CHART", "Calls", "TomTom", "HERE", "Power") and r.key in self.seen:
                         continue
                     self.seen.add(r.key)
+                    if r.source in ("Alert", "Facebook", "Bluesky") and r.official and r.author != "Google News":
+                        WATER.see(r.text, r.author, r.posted_at, r.county)
                     if first and r.source not in ("CHART", "Calls", "TomTom", "HERE", "Power"):
                         continue   # don't replay old social posts at startup
                     await queue.put(r)
@@ -561,9 +564,11 @@ class RssFeed(_Poller):
                         ts = dt.timestamp()
                     except Exception:
                         ts = time.time()
+                    text = f"{title}. {desc}"
+                    if f.get("name") != "Google News":               # (that feed is for personal use only)
+                        WATER.see(text, f.get("name", "Local news"), ts)
                     if time.time() - ts > self.max_age:
                         continue
-                    text = f"{title}. {desc}"
                     if not any(w in text.lower() for w in INCIDENT_WORDS):
                         continue
                     out.append(Report("News", f.get("name", "Local news"), text, url=link,

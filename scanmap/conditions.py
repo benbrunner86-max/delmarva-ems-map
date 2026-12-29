@@ -992,7 +992,8 @@ class Conditions:
         plates = {_re.sub(r"^(MD|DE|VA|PA)(?=[A-Z0-9]{4})", "", _re.sub(r"[^A-Z0-9]", "", a["plate"].upper()))
                   for a in news if a.get("plate")}
         names = {w for a in news for w in (a.get("name") or "").upper().split() if len(w) > 3}
-        for a in self._nws_public + news + self._sign_public:
+        from .water import WATER
+        for a in self._nws_public + news + WATER.active() + self._sign_public:
             if a in self._sign_public:
                 flat = _re.sub(r"[^A-Z0-9]", "", a["text"].upper())
                 if any(p and p in flat for p in plates) or any(n in a["text"].upper() for n in names):
