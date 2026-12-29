@@ -271,6 +271,10 @@ html.fit169 #temps b{font-size:23px}
 @media (prefers-reduced-motion:reduce){#crawl .win{overflow-x:auto}}
 .leaflet-bottom.leaflet-left .legend{margin-bottom:22px}
 #map.no-key .legend{display:none}
+/* county traffic: a shorter, slightly smaller key with road conditions only */
+#map.traf-show .legend{font-size:11.5px;padding:6px 9px;line-height:1.5}
+#map.traf-show .legend .off-traf{display:none}
+#map.traf-show .legend [hidden]{display:block}
 #map .legend .rw{display:inline-flex !important}
 .legend{background:#0b1726e6;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--ink);line-height:1.6}
 .legend i{display:inline-block;width:18px;height:5px;border-radius:3px;margin-right:6px;vertical-align:middle}
@@ -281,7 +285,7 @@ html.fit169 #temps b{font-size:23px}
 #map.wx-show:not(.tor-close) .leaflet-map-pane .pin,#map.wx-show:not(.tor-close) .leaflet-map-pane .shield,#map.wx-show:not(.tor-close) .leaflet-map-pane .rw,#map.wx-show:not(.tor-close) .leaflet-map-pane .pw,#map.wx-show:not(.tor-close) .leaflet-map-pane .rt,
 #map.wx-show .leaflet-traffic-pane{display:none}
 .radar-show .leaflet-traffic-pane,.wind-show .leaflet-traffic-pane,.radar-show .leaflet-alert-pane,.wind-show .leaflet-alert-pane,.radar-show .leaflet-focus-pane,.wind-show .leaflet-focus-pane{display:none}   /* radar, future radar, wind and gusts: a clean map, no traffic or alert areas */
-#map.traf-show .leaflet-map-pane .pin{display:none}
+#map.traf-show .leaflet-map-pane .pin:not(.safety){display:none}
 #map .leaflet-alert-pane{transition:opacity .4s}
 #map.wx-show .leaflet-alert-pane{opacity:.22}
 #map.tor-close .leaflet-focus-pane path{fill-opacity:.2 !important;stroke-width:5px}
@@ -663,8 +667,8 @@ map.on('zoomend', zoomClass); zoomClass();
 const legend = L.control({position:'bottomleft'});
 legend.onAdd = () => { const d = L.DomUtil.create('div', 'legend'); d.innerHTML =
   '<div id="flowLegend"></div>' +
-  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div><i class="radar"></i>Radar, last 2 hours</div><div><span class="rw closure"></span>Road closed</div><div id="floodLegend"></div><div><span class="rw work"></span>Lane closure / work zone</div><div><span class="pw"></span>Power outage</div><div><span class="sf"></span>Public safety notice</div><div id="wxLegend"></div>' +
-  '<div class="credit" id="musicCredit"></div>';
+  '<div><i style="background:#5ab4ff"></i>Ice possible</div><div class="off-traf"><i class="radar"></i>Radar, last 2 hours</div><div><span class="rw closure"></span>Road closed</div><div><span class="rw work"></span>Lane closure / work zone</div><div id="wxrRow" hidden><span class="rw weather"></span>Weather hazard</div><div id="floodRow" hidden><span class="rw flood"></span>Flooded road</div><div class="off-traf"><span class="pw"></span>Power outage</div><div><span class="sf"></span>Public safety notice</div><div id="wxLegend" class="off-traf"></div>' +
+  '<div class="credit off-traf" id="musicCredit"></div>';
   return d; };
 legend.addTo(map);
 const disclaimer = L.control({position:'bottomright'});
@@ -931,8 +935,8 @@ function drawRoadwork(list) {
   drawRoadwork.last = key;
   roadLayer2.clearLayers();
   roadList = (list || []).filter(r => r.lat != null);
-  const fl = document.getElementById('floodLegend');
-  if (fl) fl.innerHTML = [['flood', 'Flooded road'], ['weather', 'Weather hazard']].filter(([k]) => roadList.some(r => r.kind === k)).map(([k, t]) => `<div><span class="rw ${k}"></span>${t}</div>`).join('');      // listed only while there is one
+  // listed only while there is one, except in the county traffic segment, which lists every road condition
+  for (const [id, k] of [['wxrRow', 'weather'], ['floodRow', 'flood']]) { const e = document.getElementById(id); if (e) e.hidden = !roadList.some(r => r.kind === k); }
   for (const r of roadList)
     r.marker = L.marker([r.lat, r.lon], {pane:'labelPane', interactive:false, keyboard:false,
       icon:L.divIcon({className:'', html:`<div class="rw ${r.kind}">${r.kind === 'closure' ? '' : r.kind === 'flood' ? '≈' : '!'}</div>`, iconSize:[0, 0]})}).addTo(roadLayer2);
