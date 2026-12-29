@@ -39,7 +39,7 @@ ADVICE = {"boil": "Bring tap water to a full boil for at least one minute, then 
 FEEDS = [("Town of Ocean City", "https://oceancitymd.gov/oc/feed/"), ("City of Salisbury", "https://salisbury.md/feed"),
          ("State of Delaware", "https://news.delaware.gov/feed/"), ("Sussex County", "https://www.sussexcountyde.gov/rss.xml")]
 # (company, page, where its current notices start, where they end): nothing old stays on these pages
-PAGES = [("Artesian Water", "https://artesianwater.com/service-alerts/", r"Outages and Alerts", r"Water Flushing and|Sewer Main|Holiday Schedule"),
+PAGES = [("Artesian Water", "https://artesianwater.com/service-alerts/", r"Outages\s+and\s+A\s*lerts", r"Water Flushing and|Sewer Main|Holiday Schedule"),
          ("Tidewater Utilities", "https://www.middlesexwater.com/tidewater/", r"Service Alerts\s*⚠", r"Learn More|Read More|Flushing Information")]
 TZ = ZoneInfo("America/New_York")
 
