@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Add a call · Delmarva Incidents Now</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark}
+body{font:16px/1.45 system-ui,sans-serif;background:#0b1726;color:#e8f1fa;margin:0 auto;padding:20px 16px 48px;max-width:620px}
+h1{font-size:24px;margin:0 0 4px} h2{font-size:18px;margin:0 0 10px}
+p{margin:0 0 12px} a{color:#7cc8f2} .n{color:#a9bdd0;font-size:14px}
+section{background:#132438;border-radius:12px;padding:16px;margin:16px 0}
+label{display:block;font-weight:600;margin:12px 0 4px}
+input,select{width:100%;font:inherit;color:inherit;background:#0b1726;border:1px solid #3b5a79;border-radius:8px;padding:10px}
+input[type=checkbox]{width:auto;margin-right:8px}
+#drop{border:2px dashed #4f7397;border-radius:12px;padding:28px 16px;text-align:center;margin-top:14px;cursor:pointer}
+#drop.over,#drop:focus-visible{border-color:#7cc8f2;background:#183049;outline:none}
+#drop[aria-disabled=true]{opacity:.55;cursor:default}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:12px 18px;cursor:pointer;background:#ff5c3a;color:#1a0904}
+button.alt{background:#274766;color:#e8f1fa} button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #7cc8f2;outline-offset:2px}
+blockquote{margin:0;padding:10px 12px;background:#0b1726;border-radius:8px}
+audio{width:100%;margin:10px 0 0}
+#msg{min-height:24px;font-weight:600} #msg.bad{color:#ffb39f} #msg.ok{color:#8fe3b0}
+.warn{color:#ffd58a} [hidden]{display:none!important}
+.acts{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+@media(max-width:460px){.row{grid-template-columns:1fr}}
+</style></head><body>
+<h1>Add a call</h1>
+<p>Heard a big one? Download it from the <a href="https://openmhz.com/system/esps" target="_blank" rel="noopener">Eastern Shore page on OpenMHz</a>, then drop the file here.</p>
+<section>
+  <label for="county">County</label>
+  <select id="county"></select>
+  <div id="drop" role="button" tabindex="0">Drop the recording here, or click to choose it</div>
+  <input id="file" type="file" accept=".m4a,.mp3,.wav,.aac,.ogg,.opus,.flac,audio/*" hidden>
+</section>
+<p id="msg" role="status" aria-live="polite"></p>
+<section id="draft" hidden>
+  <h2>Check it before it goes on the map</h2>
+  <blockquote id="said"></blockquote>
+  <audio id="play" controls></audio>
+  <p class="n">Only you see this transcript. Radio audio is easy to mishear, so listen for the street and town.</p>
+  <p id="notnew" class="warn" hidden>This doesn't sound like a new dispatch. It may be follow-up traffic about another call.</p>
+  <label for="nature">What it is</label><input id="nature" maxlength="80" placeholder="Structure fire">
+  <div class="row">
+    <div><label for="category">Type</label><select id="category">
+      <option value="medical">Medical</option><option value="fire">Fire</option><option value="crash">Crash</option>
+      <option value="safety">Public safety notice</option><option value="other">Other</option></select></div>
+    <div><label for="time">When it came in</label><input id="time" type="datetime-local"></div>
+  </div>
+  <div class="row">
+    <div><label for="town">Town</label><input id="town" list="towns" maxlength="60" autocomplete="off"><datalist id="towns"></datalist></div>
+    <div><label for="street">Street or road</label><input id="street" maxlength="120" autocomplete="off"></div>
+  </div>
+  <div id="crash"><label for="cross_streets">Cross streets</label><input id="cross_streets" maxlength="140"></div>
+  <div id="more"><label for="details">Details (no names or medical information)</label><input id="details" maxlength="140"></div>
+  <label><input id="traffic_impact" type="checkbox">Traffic is likely affected</label>
+  <p id="where" class="n"></p>
+  <div class="acts"><button id="post">Put it on the map</button><button id="toss" class="alt">Throw it away</button></div>
+</section>
+<p class="n">Add calls one at a time. OpenMHz lets people reuse calls with credit, which the map shows for you, but not collect them automatically. House numbers are left off, and medical calls are posted without details. Like any other call on the map, it also shows on the live stream and may be posted to your X account.</p>
+<script>
+const $ = id => document.getElementById(id), F = ['nature','category','town','street','details','cross_streets'];
+let towns = {}, busy = false, placeOk = false, checkNo = 0, clip = null, county = '';
+const say = (t, k='') => { $('msg').textContent = t; $('msg').className = k; };
+const local = ms => { const d = new Date(ms); return new Date(ms - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };
+function work(on) { busy = on; $('drop').setAttribute('aria-disabled', on); $('county').disabled = on; ready(); }
+function ready() { $('post').disabled = busy || !placeOk || !$('nature').value.trim() || !$('time').value; }
+function kind() { const c = $('category').value; $('crash').hidden = c !== 'crash'; $('more').hidden = c === 'medical'; }
+function townList() { $('towns').replaceChildren(...(towns[county] || []).map(t => new Option(t))); }
+function where(l) {
+  placeOk = !!l.sure;
+  $('where').className = l.sure ? 'n' : 'warn';
+  $('where').textContent = !l.sure ? "The map can't find that place. Pick the nearest town."
+    : l.precision === 'street' ? 'Pin: on that street in ' + (l.town || l.county) + '. '
+    : 'Pin: the middle of ' + l.town + ', because the exact street wasn\u2019t found. ';
+  if (l.sure) { const a = document.createElement('a'); a.textContent = 'See the spot'; a.target = '_blank'; a.rel = 'noopener';
+    a.href = `https://www.openstreetmap.org/?mlat=${+l.lat}&mlon=${+l.lon}#map=15/${+l.lat}/${+l.lon}`; $('where').append(a); }
+  ready();
+}
+async function send(url, body) {
+  let r, d = {};
+  try { r = await fetch(url, body instanceof FormData ? {method:'POST', body} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}); }
+  catch { throw new Error("Couldn't reach the map. Check your connection and try again."); }
+  try { d = await r.json(); } catch {}
+  if (!r.ok) throw new Error(d.error || 'Something went wrong (' + r.status + '). Try again.');
+  return d;
+}
+function clear() { $('draft').hidden = true; $('play').removeAttribute('src'); if (clip) URL.revokeObjectURL(clip); clip = null; placeOk = false; checkNo++; $('file').value = ''; }
+async function read(files) {
+  if (busy || !files.length) return;
+  if (files.length > 1) return say('One recording at a time, please.', 'bad');
+  const f = files[0];                      // before clear(), which empties the picker's own list
+  clear(); work(true); say('Listening to the recording\u2026');
+  const b = new FormData(); b.append('county', $('county').value); b.append('file', f);
+  try {
+    const d = await send('/add-call/read', b);
+    county = d.county; townList();
+    F.forEach(k => $(k).value = d[k] || ''); $('traffic_impact').checked = d.traffic_impact;
+    $('time').value = local(d.time ? d.time * 1000 : Date.now());
+    $('said').textContent = d.transcript; $('notnew').hidden = d.dispatch;
+    clip = URL.createObjectURL(f); $('play').src = clip;
+    kind(); where(d.location); $('draft').hidden = false;
+    say(d.time ? 'Ready to check.' : 'Ready to check. Set the time the call came in.', 'ok');
+  } catch (e) { say(e.message, 'bad'); }
+  work(false);
+}
+let t; function moved() {
+  placeOk = false; ready(); $('where').className = 'n'; $('where').textContent = 'Checking the place\u2026';
+  const n = ++checkNo; clearTimeout(t);
+  t = setTimeout(async () => {
+    try { const l = await send('/add-call/locate', {county, town:$('town').value, street:$('street').value}); if (n === checkNo) where(l); }
+    catch (e) { if (n === checkNo) { $('where').className = 'warn'; $('where').textContent = e.message; } }
+  }, 900);
+}
+$('town').oninput = $('street').oninput = moved;
+$('nature').oninput = $('time').oninput = ready;
+$('category').onchange = kind;
+$('toss').onclick = () => { clear(); say('Thrown away. Nothing was posted.'); };
+$('post').onclick = async () => {
+  work(true); say('Putting it on the map\u2026');
+  const b = {county, time:new Date($('time').value).getTime() / 1000, traffic_impact:$('traffic_impact').checked}; F.forEach(k => b[k] = $(k).value);
+  try {
+    const d = await send('/add-call/post', b); clear();
+    say(d.added ? 'It\u2019s on the map. To take it off, right-click it in the map\u2019s list.' : 'That call was already on the map, so no second pin was added.', 'ok');
+  } catch (e) { say(e.message, 'bad'); }
+  work(false);
+};
+const drop = $('drop');
+drop.onclick = () => busy || $('file').click();
+drop.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); drop.click(); } };
+$('file').onchange = e => read(e.target.files);
+addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
+addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); read(e.dataTransfer.files); });
+fetch('/add-call/towns.json').then(r => r.json()).then(d => { towns = d; $('county').replaceChildren(...Object.keys(d).map(c => new Option(c))); })
+  .catch(() => say("Couldn't load the county list. Reload the page.", 'bad'));
+</script></body></html>

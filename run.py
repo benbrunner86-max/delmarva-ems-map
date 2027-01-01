@@ -15,6 +15,7 @@ from pathlib import Path
 
 import yaml
 
+from scanmap.addcall import AddCall
 from scanmap.conditions import Conditions
 from scanmap.extractor import Extractor
 from scanmap.geocoder import Geocoder
@@ -22,6 +23,7 @@ from scanmap.incidents import Incident, IncidentBoard, local_time
 from scanmap.server import LiveServer
 from scanmap.feeds import Report, build_feeds
 from scanmap.sources import build_sources
+from scanmap.transcriber import Transcriber
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger("scanmap")
@@ -90,7 +92,7 @@ async def main(demo: bool):
     server.state = board.last_24h()          # the board as it was, for anyone who connects before the next call
     extractor = Extractor(cfg.get("ai", {}))
     geocoder = Geocoder()
-    transcriber = None
+    transcriber = Transcriber(cfg.get("whisper", {}))       # loads nothing until the first recording
     queue: asyncio.Queue = asyncio.Queue()
 
     uploads = None
@@ -99,7 +101,8 @@ async def main(demo: bool):
         from scanmap.uploads import CallUploads
         uploads = CallUploads(up_key, queue, (cfg.get("uploads") or {}).get("talkgroups"))
         log.info("Accepting radio calls pushed to /api/call-upload and /openmhz/<system>/upload")
-    await server.start(cfg["server"].get("host", "0.0.0.0"), cfg["server"].get("port", 8080), uploads)
+    await server.start(cfg["server"].get("host", "0.0.0.0"), cfg["server"].get("port", 8080), uploads,
+                       None if demo else AddCall(board, transcriber, extractor, geocoder))
     sources = build_sources(cfg, demo)
     tasks = [asyncio.create_task(s.run(queue)) for s in sources]
     tasks.append(asyncio.create_task(board.sweeper()))
@@ -134,9 +137,6 @@ async def main(demo: bool):
         try:
             text = tx.text
             if text is None:
-                if transcriber is None:
-                    from scanmap.transcriber import Transcriber
-                    transcriber = Transcriber(cfg.get("whisper", {}))
                 text = await transcriber.transcribe(tx.audio_path, tx.county)
             if not text or len(text) < 8:
                 continue

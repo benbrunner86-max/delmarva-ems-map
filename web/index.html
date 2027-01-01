@@ -2237,12 +2237,16 @@ function schedule() {
   rotateTimer = setTimeout(step, secs * 1000);
 }
 
+let omCredit = false;                       // OpenMHz's terms: credit them when a call heard there is shown
 let siCredit = false;                       // ScannerIntel's terms: credit them when their calls are shown
 const everShown = new Set();               // calls this page has had on the board (a brand-new call flashes only once)
 function apply(snapshot, newFocus) {
   const wasShown = id => everShown.has(id);
   if (!siCredit && snapshot.some(i => i.source === 'ScannerIntel' || (i.reports || []).some(r => r.source === 'ScannerIntel'))) {
     siCredit = true; map.attributionControl.addAttribution('Some scanner calls: ScannerIntel');
+  }
+  if (!omCredit && snapshot.some(i => i.source === 'OpenMHz')) {
+    omCredit = true; map.attributionControl.addAttribution('Some scanner calls: <a href="https://openmhz.com" target="_blank" rel="noopener">OpenMHz.com</a>');
   }
   const cutoff = Date.now() / 1000 - 24 * 3600;     // calls of the last 24 hours, newest first
   incidents = snapshot.filter(i => !/^duty officer$/i.test(i.nature || '')).filter(i => i.phase !== 'cleared' || (i.cleared_at || 0) >= cutoff || (i.first_called || 0) >= cutoff)

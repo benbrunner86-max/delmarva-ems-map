@@ -250,10 +250,12 @@ p.n{{color:#9db3c8;font-size:14px}}</style></head><body>
             return web.FileResponse(f, headers={"Cache-Control": "max-age=3600"})
         return web.Response(text="// not built yet: run tools/build_osm.py\n", content_type="application/javascript")
 
-    async def start(self, host: str, port: int, uploads=None):
+    async def start(self, host: str, port: int, uploads=None, addcall=None):
         app = web.Application(client_max_size=10 * 1024 * 1024, middlewares=[self.public_gate])
         if uploads is not None:
             uploads.routes(app)
+        if addcall is not None:
+            addcall.routes(app)                  # behind the map login, like the map itself
         app.router.add_get("/", self.index)
         app.router.add_get("/events", self.events)
         app.router.add_get("/settings", self.settings)

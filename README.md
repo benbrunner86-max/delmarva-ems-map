@@ -181,6 +181,8 @@ The Broadcastify license also doesn't allow public redistribution of their audio
 - `run.py`: starts everything
 - `config.yaml`: all settings
 - `scanmap/sources.py`: Broadcastify, Trunk Recorder, and demo inputs
+- `scanmap/addcall.py`, `web/add-call.html`: the "Add a call" page (`/add-call`, behind the map login). Drop in one
+  downloaded recording, check what was heard, then put it on the map. It never downloads calls itself.
 - `scanmap/transcriber.py`: Whisper speech-to-text
 - `scanmap/extractor.py`: AI or keyword reading of each transmission
 - `scanmap/geocoder.py`: address to map point (OpenStreetMap)
