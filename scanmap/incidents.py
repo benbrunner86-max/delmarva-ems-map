@@ -174,6 +174,7 @@ class Incident:
     road: str = ""                   # the road the call is on (from map data, or the dispatcher's street)
     between: str = ""                # "between A and B" / "at A" / "near A"
     geo_tried: bool = False          # road lookup done
+    hand: dict = field(default_factory=dict)   # wording set by hand (title, details, lanes): feeds don't change it back
 
     def label(self) -> str:
         if self.phase == "traffic":
@@ -203,11 +204,19 @@ class Incident:
 
     def public(self) -> dict:
         d = self._public()
+        d.update(self.hand)
+        if "nature" in self.hand and self.phase != "traffic":
+            d["label"] = self.hand["nature"]
         for k in ("nature", "details", "label"):
             d[k] = clean_details(d[k]) if k == "details" else title_text(d[k])
+        d["reports"] = self.updates(4)
         d["reports"] = [{**e, **{k: spell_out(e[k]) for k in ("text", "details") if isinstance(e.get(k), str)}}
                         if isinstance(e, dict) else e for e in d["reports"]]
         return d
+
+    def updates(self, n: int) -> list:
+        """The latest updates. When the wording was set by hand, the road feed's own lane notes are left out."""
+        return [e for e in self.reports if not (self.hand and isinstance(e, dict) and e.get("source") == "CHART")][-n:]
 
     def _public(self) -> dict:
         return {
@@ -274,7 +283,8 @@ def _restore(rec: dict) -> Incident:
                    forget=bool(rec.get("forget")), extra_keys=list(rec.get("extra_keys") or []),
                    alarm=rec.get("alarm"), traffic_impact=bool(rec.get("traffic_impact")),
                    traffic_note=rec.get("traffic_note", ""), clear_at=rec.get("clear_at"),
-                   road=rec.get("road", ""), between=rec.get("between", ""), geo_tried=bool(rec.get("between")))
+                   road=rec.get("road", ""), between=rec.get("between", ""), geo_tried=bool(rec.get("between")),
+                   hand=dict(rec.get("hand") or {}))
     if inc.phase not in ("active", "under_control", "traffic"):
         inc.phase = "active"
     from .places import fix_county, town_lookup
@@ -358,9 +368,9 @@ class IncidentBoard:
         now = time.time()
         for inc in self.items.values():
             rec = self.history.get(inc.id, {})
-            self.history[inc.id] = {**inc.public(), "cleared_at": None, "reports": inc.reports[-6:],
+            self.history[inc.id] = {**inc.public(), "cleared_at": None, "reports": inc.updates(6),
                                     "street": inc.street, "chart_key": inc.chart_key, "extra_keys": inc.extra_keys,
-                                    "last_heard": inc.last_heard, "forget": inc.forget,
+                                    "last_heard": inc.last_heard, "forget": inc.forget, "hand": inc.hand,
                                     "traffic_impact": inc.traffic_impact,
                                     "status": "Under control" if inc.phase == "under_control" else
                                     "Traffic impact" if inc.phase == "traffic" else "Active",
@@ -517,6 +527,23 @@ class IncidentBoard:
     def open_in(self, county: str) -> list[dict]:
         return [dict(i.public(), street=i.street) for i in self.items.values()
                 if i.county == county and i.phase == "active"]
+
+    async def edit(self, inc_id: str, **words) -> bool:
+        """Wording set by hand. It stays until the call clears, whatever its feed says; its place, updates and
+        clearing still follow the feed."""
+        new = {k: v.strip() for k, v in words.items() if k in ("nature", "details", "traffic_note") and isinstance(v, str)}
+        inc, rec = self.items.get(inc_id), self.history.get(inc_id)
+        if not new or not (inc or rec):
+            return False
+        if inc:
+            inc.hand = {**inc.hand, **new}
+        else:
+            rec.update(new, hand={**(rec.get("hand") or {}), **new})
+            if "nature" in new:
+                rec["label"] = new["nature"]
+        log.info("Reworded by hand: %s %s", inc_id, new)
+        await self.on_change(self.snapshot(), focus=None)
+        return True
 
     async def remove(self, inc_id: str) -> bool:
         """Taken off by hand (right-click -> Remove): gone from the map and the 24-hour list, and the

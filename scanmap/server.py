@@ -103,8 +103,8 @@ class LiveServer:
             if diff:
                 self._send(public, '{"changed": {%s}}' % ", ".join(diff))
 
-    async def remove(self, request):
-        """POST /api/remove {"id": ...} from the password-protected map only (not the public view)."""
+    def _own_page(self, request):
+        """Changes are taken from the password-protected map only, never the public view or another site."""
         if request.get("public") or request.path.startswith("/public/"):
             raise web.HTTPForbidden()
         origin = request.headers.get("Origin")
@@ -112,6 +112,18 @@ class LiveServer:
             raise web.HTTPForbidden()
         if request.content_type != "application/json":
             raise web.HTTPUnsupportedMediaType()
+
+    async def edit(self, request):
+        """POST /api/edit {"id": ..., "nature": ..., "details": ..., "traffic_note": ...}"""
+        self._own_page(request)
+        data = await request.json()
+        words = {k: v for k, v in data.items() if k in ("nature", "details", "traffic_note")}
+        ok = await self.board.edit(str(data.get("id", "")), **words) if getattr(self, "board", None) else False
+        return web.json_response({"changed": bool(ok)})
+
+    async def remove(self, request):
+        """POST /api/remove {"id": ...}"""
+        self._own_page(request)
         data = await request.json()
         ok = await self.board.remove(str(data.get("id", ""))) if getattr(self, "board", None) else False
         return web.json_response({"removed": bool(ok)})
@@ -263,6 +275,7 @@ p.n{{color:#9db3c8;font-size:14px}}</style></head><body>
         app.router.add_get("/shorts/", self.shorts_page)
         app.router.add_get("/shorts/{name}", self.shorts_file)
         app.router.add_post("/api/remove", self.remove)
+        app.router.add_post("/api/edit", self.edit)
         app.router.add_get("/music/list.json", self.music_list)
         app.router.add_get("/music/{name}", self.own_music)
         app.router.add_get("/counties.js", lambda r: web.FileResponse(WEB_DIR / "counties.js", headers=CHECK))
